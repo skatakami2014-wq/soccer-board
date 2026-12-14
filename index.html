@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>サッカー作戦ボード</title>
+<meta name="claude:search" content="サッカーの作戦ボード。緑のコートの上で赤（味方）と青（相手）の背番号付きコマとボールを指で動かし、パスやランの矢印を描ける。配置を場面ごとに記録して、選手が滑らかに動くアニメーションで再生できる。タクティクスボード、戦術ボード、フォーメーション作成ツール。">
+<style>.inp{width:100%;font-size:16px;background:#0f1d15;color:#eef3ef;border:1px solid #315c40;border-radius:8px;padding:10px;margin:4px 0;-webkit-user-select:text;user-select:text}
+.sec{margin:14px 0 4px;font-weight:700;font-size:15px;color:#f0c419}</style>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0f1d15;color:#eef3ef;
+  font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;
+  -webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;overflow:hidden}
+body{display:grid;height:100vh;height:100dvh;grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"top" "tools" "stage" "bottom"}
+button,select,input{font:inherit;color:inherit}
+button{background:#22402d;border:1px solid #315c40;border-radius:8px;padding:6px 10px;min-height:40px;
+  cursor:pointer;white-space:nowrap;touch-action:manipulation}
+button:active{filter:brightness(1.25)}
+button.on{background:#f0c419;color:#1b1b1b;border-color:#f0c419;font-weight:700}
+select{background:#22402d;border:1px solid #315c40;border-radius:8px;padding:6px 8px;min-height:40px}
+
+#top{grid-area:top;display:flex;gap:6px;align-items:center;padding:6px 8px;flex-wrap:wrap;
+  padding-top:max(6px,env(safe-area-inset-top));padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right));
+  background:#152a1d;border-bottom:1px solid #24402e}
+#name{flex:1 1 140px;min-width:100px;max-width:320px;background:#0f1d15;border:1px solid #315c40;
+  border-radius:8px;padding:8px 10px;-webkit-user-select:text;user-select:text}
+.seg{display:flex;border:1px solid #315c40;border-radius:9px;overflow:hidden}
+.seg button{border:none;border-radius:0;background:#1b3524}
+.seg button+button{border-left:1px solid #315c40}
+.seg button.on{background:#f0c419}
+
+#tools{grid-area:tools;display:flex;gap:4px;padding:4px 6px;overflow-x:auto;background:#122419;
+  border-bottom:1px solid #24402e;scrollbar-width:thin}
+.tool{display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;
+  min-width:54px;padding:4px 6px;gap:2px;flex:none}
+.tool .ic{font-size:18px;line-height:1.1}
+.dot{display:inline-block;width:16px;height:16px;border-radius:50%;border:2px solid #fff}
+.sep{flex:none;width:1px;background:#315c40;margin:4px 2px}
+
+#stage{grid-area:stage;position:relative;min-height:0;overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#recbar{position:absolute;left:50%;top:10px;transform:translateX(-50%);background:#c62828;color:#fff;
+  padding:6px 14px;border-radius:20px;font-weight:700;display:none}
+
+#bottom{grid-area:bottom;display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 8px;
+  background:#152a1d;border-top:1px solid #24402e;padding-bottom:max(6px,env(safe-area-inset-bottom))}
+#scenes{display:flex;gap:4px;overflow-x:auto;flex:1 1 260px;min-width:0;padding-bottom:2px;scrollbar-width:thin}
+#scenes button{flex:none;min-width:58px}
+#playbar{display:flex;gap:4px;align-items:center;flex-wrap:nowrap}
+#playbar button{min-width:44px;font-size:17px}
+#playBtn{min-width:60px!important;background:#2e7d43}
+.speed button{font-size:13px!important;min-width:44px}
+
+@media (min-width:900px) and (orientation:landscape){
+  body{grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;
+    grid-template-areas:"top top" "tools stage" "bottom bottom"}
+  #tools{flex-direction:column;overflow-x:hidden;overflow-y:auto;width:84px;border-bottom:none;border-right:1px solid #24402e}
+  .tool{min-width:0;width:100%}
+  .sep{width:auto;height:1px;margin:2px 4px}
+}
+@media (max-width:520px){
+  button{padding:5px 8px}
+  #top .hide-sm{display:none}
+}
+
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(20,20,20,.92);
+  color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;
+  transition:opacity .25s;max-width:90vw;text-align:center;z-index:50}
+#toast.show{opacity:1}
+
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:40;padding:12px}
+#modal.show{display:flex}
+#modal .box{background:#18301f;border:1px solid #315c40;border-radius:14px;width:min(460px,100%);
+  max-height:90vh;overflow:auto;padding:14px 16px}
+#modal h2{margin:0 0 10px;font-size:18px;display:flex;justify-content:space-between;align-items:center}
+#modal h2 button{min-height:34px;padding:2px 10px}
+.menu{display:flex;flex-direction:column;gap:8px}
+.menu button{text-align:left;padding:10px 12px}
+.row{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}
+.list-item{display:flex;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid #24402e}
+.list-item .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.list-item small{color:#9fb8a7;display:block}
+.note{color:#c9d8cd;font-size:13px;line-height:1.6}
+.warn{color:#ffd27a;font-size:13px;line-height:1.6}
+textarea{width:100%;height:80px;background:#0f1d15;color:#eef3ef;border:1px solid #315c40;border-radius:8px;
+  padding:8px;font-size:12px;-webkit-user-select:text;user-select:text}
+.help p{margin:6px 0;line-height:1.7;font-size:14px}
+</style>
+</head>
+<body>
+
+<div id="top">
+  <input id="name" type="text" maxlength="60" placeholder="作戦名" aria-label="作戦名">
+  <button id="saveBtn">💾 保存</button>
+  <button id="openBtn">📂 開く</button>
+  <button id="moreBtn">☰ その他</button>
+  <div class="seg" id="courtSeg">
+    <button data-court="full">フル</button>
+    <button data-court="top">敵陣<span class="hide-sm">（上ゴール）</span></button>
+    <button data-court="bottom">自陣<span class="hide-sm">（下ゴール）</span></button>
+  </div>
+</div>
+
+<div id="tools">
+  <button class="tool" data-tool="move"><span class="ic">✋</span>動かす</button>
+  <button class="tool" data-tool="pass"><span class="ic">┅➤</span>パス</button>
+  <button class="tool" data-tool="run"><span class="ic">━➤</span>ラン</button>
+  <button class="tool" data-tool="erase"><span class="ic">✕</span>消す</button>
+  <div class="sep"></div>
+  <button class="tool" id="addR"><span class="ic"><span class="dot" style="background:#e53935"></span></span>＋味方</button>
+  <button class="tool" id="addB"><span class="ic"><span class="dot" style="background:#1e66d0"></span></span>＋相手</button>
+  <button class="tool" id="addBall"><span class="ic">⚽</span>＋ボール</button>
+  <button class="tool" id="formBtn"><span class="ic">▦</span>並び</button>
+  <div class="sep"></div>
+  <button class="tool" id="trailBtn"><span class="ic">〰</span>動いた跡</button>
+  <button class="tool" id="clearArrows"><span class="ic">⌫</span>矢印を全部消す</button>
+  <button class="tool" id="helpBtn"><span class="ic">？</span>使い方</button>
+</div>
+
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="recbar">● 録画中…（終わるまでこの画面のままにしてください）</div>
+</div>
+
+<div id="bottom">
+  <div id="scenes"></div>
+  <div id="playbar">
+    <button id="firstBtn" title="最初の場面へ">⏮</button>
+    <button id="prevBtn" title="1つ前の場面">◀</button>
+    <button id="playBtn" title="再生／一時停止">▶</button>
+    <button id="nextBtn" title="次の場面へ進む">▶|</button>
+    <div class="seg speed" id="speedSeg">
+      <button data-speed="0.5">0.5×</button>
+      <button data-speed="1">1×</button>
+      <button data-speed="2">2×</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<div id="modal"><div class="box"><h2><span id="mTitle"></span><button id="mClose">✕</button></h2><div id="mBody"></div></div></div>
+<input type="file" id="fileIn" accept=".json,application/json" style="display:none">
+
+<script>
+'use strict';
+/* ========== 基本の設定 ========== */
+const FW = 68, FL = 105;                 // コートの大きさ（メートル）
+const COURTS = {
+  full:   {x0:-4, x1:72, y0:-4,   y1:109},
+  top:    {x0:-4, x1:72, y0:-4,   y1:55.5},
+  bottom: {x0:-4, x1:72, y0:49.5, y1:109},
+};
+const FORMS = ['4-4-2','4-3-3','4-2-3-1','4-3-2-1','4-3-1-2','3-5-2','3-4-2-1'];
+const SCENE_SEC = 1.6;                   // 1場面ぶん動くのにかかる秒数（1倍のとき）
+const COLORS = {r:'#e53935', b:'#1e66d0'};
+const TRAIL = {r:'#ffb3ad', b:'#a9c8ff', ball:'#ffffff'};
+const KEY_SAVED = 'soccerBoard.saved.v1', KEY_CUR = 'soccerBoard.current.v1';
+
+const $ = s => document.querySelector(s);
+const canvas = $('#cv'), ctx = canvas.getContext('2d');
+
+let S;                       // 今開いている作戦
+let playT = 0;               // 再生位置（0 = 場面1、1.5 = 場面2と3の途中）
+let playing = false, stopAt = null, lastTs = null;
+let speed = 1, tool = 'move', showTrails = true;
+let recording = false, dirty = true;
+let view = {W:1,H:1,dpr:1,s:1,ox:0,oy:0,rot:false,R:COURTS.full};
+let drag = null, drawing = null, lastTap = null;
+
+/* ========== 作戦データ ========== */
+function newStrategy(){
+  S = {name:'新しい作戦', court:'full', nextId:1, scenes:[{p:[], a:[]}]};
+  applyFormation('r','4-4-2'); applyFormation('b','4-4-2');
+  S.scenes[0].p.push({id:S.nextId++, t:'ball', n:0, x:34, y:52.5});
+  playT = 0;
+}
+const nScenes = () => S.scenes.length;
+const curIdx = () => Math.max(0, Math.min(nScenes()-1, Math.round(playT)));
+const curScene = () => S.scenes[curIdx()];
+
+function formationSlots(form, team, court){
+  const lines = form.split('-').map(Number);
+  const R = {full:{gk:100,back:88,front:59}, top:{gk:100,back:46,front:15}, bottom:{gk:102,back:93,front:64}};
+  const B = {full:{gk:5,back:17,front:46},  top:{gk:3,back:11,front:40},    bottom:{gk:2,back:57,front:86}};
+  const c = (team==='r'?R:B)[court];
+  const slots = [{n:1, x:34, y:c.gk}];
+  let num = 2;
+  lines.forEach((cnt, k) => {
+    const y = lines.length===1 ? c.back : c.back + (c.front - c.back) * k / (lines.length-1);
+    const sp = Math.min(16, 56/cnt);
+    for (let i=0;i<cnt;i++){
+      let x = 34 + (i - (cnt-1)/2) * sp;
+      if (team==='b') x = 68 - x + (court==='full' ? 0 : 5);   // ハーフでは重ならないよう少し横にずらす
+      slots.push({n:num++, x, y});
+    }
+  });
+  return slots;
+}
+function applyFormation(team, form){
+  const sc = curScene();
+  const mine = sc.p.filter(p=>p.t===team).sort((a,b)=>a.n-b.n);
+  const others = sc.p.filter(p=>p.t!==team);
+  const slots = formationSlots(form, team, S.court);
+  const placed = slots.map((s,j)=>({id: mine[j] ? mine[j].id : S.nextId++, t:team, n:s.n, x:s.x, y:s.y}));
+  sc.p = others.concat(placed);
+}
+
+/* ========== 画面の大きさと座標 ========== */
+function layout(){
+  const st = $('#stage');
+  const W = st.clientWidth, H = st.clientHeight, dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(W*dpr)); canvas.height = Math.max(1, Math.round(H*dpr));
+  const R = COURTS[S.court];
+  const rot = S.court==='full' && W > H*1.1;   // 横長の画面ではフルコートを横向きにする
+  const rw = rot ? R.y1-R.y0 : R.x1-R.x0, rh = rot ? R.x1-R.x0 : R.y1-R.y0;
+  const s = Math.min(W/rw, H/rh);
+  view = {W, H, dpr, s, ox:(W-rw*s)/2, oy:(H-rh*s)/2, rot, R};
+  dirty = true;
+}
+function toScreen(x,y){
+  const v=view;
+  return v.rot ? [v.ox+(v.R.y1-y)*v.s, v.oy+(x-v.R.x0)*v.s] : [v.ox+(x-v.R.x0)*v.s, v.oy+(y-v.R.y0)*v.s];
+}
+function toField(sx,sy){
+  const v=view;
+  return v.rot ? [v.R.x0+(sy-v.oy)/v.s, v.R.y1-(sx-v.ox)/v.s] : [v.R.x0+(sx-v.ox)/v.s, v.R.y0+(sy-v.oy)/v.s];
+}
+function fieldTransform(){
+  const v=view, d=v.dpr, s=v.s;
+  if (v.rot) ctx.setTransform(0, s*d, -s*d, 0, (v.ox+v.R.y1*s)*d, (v.oy-v.R.x0*s)*d);
+  else ctx.setTransform(s*d, 0, 0, s*d, (v.ox-v.R.x0*s)*d, (v.oy-v.R.y0*s)*d);
+}
+const pieceR = () => Math.max(11, Math.min(22, view.s*1.8));
+function clampField(x,y){
+  const R=view.R;
+  return [Math.max(R.x0+1, Math.min(R.x1-1, x)), Math.max(R.y0+1, Math.min(R.y1-1, y))];
+}
+const inView = (x,y) => { const R=view.R; return x>=R.x0 && x<=R.x1 && y>=R.y0 && y<=R.y1; };
+
+/* ========== コートを描く ========== */
+function drawPitch(){
+  const d=view.dpr, R=view.R;
+  ctx.setTransform(d,0,0,d,0,0);
+  ctx.fillStyle='#0f1d15'; ctx.fillRect(0,0,view.W,view.H);
+  fieldTransform();
+  ctx.fillStyle='#2e7d43'; ctx.fillRect(R.x0,R.y0,R.x1-R.x0,R.y1-R.y0);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(R.x0,R.y0,R.x1-R.x0,R.y1-R.y0); ctx.clip();
+  ctx.fillStyle='#348a4a';
+  for (let i=0;i<14;i+=2) ctx.fillRect(0, i*7.5, FW, 7.5);
+  ctx.strokeStyle='rgba(255,255,255,.92)'; ctx.fillStyle='rgba(255,255,255,.92)';
+  ctx.lineWidth = Math.max(0.12, 2/view.s);
+  ctx.strokeRect(0,0,FW,FL);
+  ctx.beginPath(); ctx.moveTo(0,FL/2); ctx.lineTo(FW,FL/2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(34,FL/2,9.15,0,Math.PI*2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(34,FL/2,0.35,0,Math.PI*2); ctx.fill();
+  const a = Math.asin(5.5/9.15);
+  for (const end of [0, FL]){
+    const dir = end===0 ? 1 : -1;
+    const box = (w,dep) => ctx.strokeRect(34-w/2, end===0?0:FL-dep, w, dep);
+    box(40.32,16.5); box(18.32,5.5);
+    ctx.beginPath(); ctx.arc(34,end+dir*11,0.3,0,Math.PI*2); ctx.fill();
+    ctx.beginPath();
+    if (end===0) ctx.arc(34,11,9.15,a,Math.PI-a); else ctx.arc(34,FL-11,9.15,Math.PI+a,Math.PI*2-a);
+    ctx.stroke();
+    // ゴール
+    ctx.save(); ctx.fillStyle='rgba(255,255,255,.25)';
+    const gy = end===0 ? -2 : FL;
+    ctx.fillRect(34-3.66, gy, 7.32, 2); ctx.strokeRect(34-3.66, gy, 7.32, 2); ctx.restore();
+  }
+  const corner = (x,y,s,e) => { ctx.beginPath(); ctx.arc(x,y,1,s,e); ctx.stroke(); };
+  corner(0,0,0,Math.PI/2); corner(FW,0,Math.PI/2,Math.PI);
+  corner(0,FL,-Math.PI/2,0); corner(FW,FL,Math.PI,Math.PI*1.5);
+  ctx.restore();
+  ctx.setTransform(d,0,0,d,0,0);
+}
+
+/* ========== 今の表示状態（アニメーションの途中も含む） ========== */
+function displayState(){
+  const n=nScenes(), t=Math.max(0, Math.min(n-1, playT));
+  let i=Math.floor(t+1e-6), f=t-i;
+  if (i>=n-1 || f<1e-4){
+    i=Math.min(i,n-1);
+    return {i, f:0, pieces:S.scenes[i].p.map(p=>({...p, al:1})), arrows:S.scenes[i].a.map(a=>({a, al:1}))};
+  }
+  const e=f*f*(3-2*f), A=S.scenes[i], B=S.scenes[i+1];
+  const mb=new Map(B.p.map(p=>[p.id,p])), ma=new Map(A.p.map(p=>[p.id,p]));
+  const pieces=[];
+  for (const p of A.p){
+    const q=mb.get(p.id);
+    if (q) pieces.push({...q, x:p.x+(q.x-p.x)*e, y:p.y+(q.y-p.y)*e, al:1});
+    else pieces.push({...p, al:1-e});
+  }
+  for (const q of B.p) if (!ma.has(q.id)) pieces.push({...q, al:e});
+  return {i, f:e, pieces, arrows:A.a.map(a=>({a, al:1-e}))};
+}
+
+/* ========== 描く ========== */
+function drawTrails(ds){
+  if (!showTrails) return;
+  const maps=S.scenes.slice(0, ds.i+1).map(sc=>new Map(sc.p.map(p=>[p.id,p])));
+  ctx.save(); ctx.lineWidth=2; ctx.setLineDash([5,5]); ctx.lineCap='round';
+  for (const p of ds.pieces){
+    let pts=[];
+    for (const m of maps){ const q=m.get(p.id); if (q) pts.push([q.x,q.y]); else pts=[]; }
+    pts.push([p.x,p.y]);
+    if (pts.length<2) continue;
+    ctx.globalAlpha=0.85*p.al; ctx.strokeStyle=TRAIL[p.t];
+    ctx.beginPath();
+    pts.forEach((q,k)=>{ const [x,y]=toScreen(q[0],q[1]); k?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawArrow(a, al, pr){
+  const pts=a.pts.map(q=>toScreen(q[0],q[1]));
+  if (pts.length<2 || al<=0.01) return;
+  const col=a.k==='pass' ? '#ffe14d' : '#ffffff';
+  const lw=Math.max(2.5, pr*0.2), head=Math.max(11, pr*0.9);
+  const end=pts[pts.length-1];
+  let j=pts.length-2;
+  while (j>0 && Math.hypot(end[0]-pts[j][0], end[1]-pts[j][1])<head) j--;
+  const from=pts[j], ang=Math.atan2(end[1]-from[1], end[0]-from[0]);
+  const ux=Math.cos(ang), uy=Math.sin(ang);
+  const base=[end[0]-ux*head*0.7, end[1]-uy*head*0.7];
+  const path=()=>{
+    ctx.beginPath(); ctx.moveTo(pts[0][0],pts[0][1]);
+    for (let i=1;i<pts.length-1;i++){
+      const mx=(pts[i][0]+pts[i+1][0])/2, my=(pts[i][1]+pts[i+1][1])/2;
+      ctx.quadraticCurveTo(pts[i][0],pts[i][1],mx,my);
+    }
+    ctx.lineTo(base[0],base[1]);
+  };
+  const tri=()=>{
+    ctx.beginPath(); ctx.moveTo(end[0],end[1]);
+    ctx.lineTo(end[0]-ux*head-uy*head*0.55, end[1]-uy*head+ux*head*0.55);
+    ctx.lineTo(end[0]-ux*head+uy*head*0.55, end[1]-uy*head-ux*head*0.55);
+    ctx.closePath();
+  };
+  ctx.save(); ctx.globalAlpha=al; ctx.lineCap='round'; ctx.lineJoin='round';
+  ctx.setLineDash(a.k==='pass' ? [lw*3.5, lw*2.5] : []);
+  ctx.strokeStyle='rgba(0,0,0,.35)'; ctx.lineWidth=lw+3; path(); ctx.stroke();
+  ctx.strokeStyle=col; ctx.lineWidth=lw; path(); ctx.stroke();
+  ctx.setLineDash([]);
+  tri(); ctx.fillStyle=col; ctx.fill(); ctx.strokeStyle='rgba(0,0,0,.35)'; ctx.lineWidth=1.5; ctx.stroke();
+  ctx.restore();
+}
+function drawPiece(p, pr){
+  const [x,y]=toScreen(p.x,p.y);
+  ctx.save(); ctx.globalAlpha=p.al;
+  if (p.t==='ball'){
+    const r=pr*0.62;
+    ctx.beginPath(); ctx.arc(x+1,y+1.5,r,0,Math.PI*2); ctx.fillStyle='rgba(0,0,0,.35)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fillStyle='#fff'; ctx.fill();
+    ctx.strokeStyle='#222'; ctx.lineWidth=1.5; ctx.stroke();
+    ctx.beginPath();
+    for (let k=0;k<5;k++){ const an=-Math.PI/2+k*Math.PI*2/5; const px=x+Math.cos(an)*r*0.45, py=y+Math.sin(an)*r*0.45; k?ctx.lineTo(px,py):ctx.moveTo(px,py); }
+    ctx.closePath(); ctx.fillStyle='#222'; ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.arc(x+1.5,y+2,pr,0,Math.PI*2); ctx.fillStyle='rgba(0,0,0,.35)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(x,y,pr,0,Math.PI*2); ctx.fillStyle=COLORS[p.t]; ctx.fill();
+    ctx.lineWidth=Math.max(2, pr*0.13); ctx.strokeStyle='#fff'; ctx.stroke();
+    ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.font=`700 ${Math.round(pr*(p.n>=10?0.92:1.08))}px system-ui,-apple-system,sans-serif`;
+    ctx.fillText(String(p.n), x, y+pr*0.06);
+  }
+  if (drag && drag.id===p.id){
+    ctx.beginPath(); ctx.arc(x,y,pr+5,0,Math.PI*2); ctx.strokeStyle='#f0c419'; ctx.lineWidth=3; ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawLabels(ds){
+  const n=nScenes();
+  const txt=`${S.name || '作戦'}　場面 ${ds.i+1} / ${n}`;
+  ctx.save(); ctx.font='600 13px system-ui,-apple-system,sans-serif';
+  const w=ctx.measureText(txt).width+16;
+  ctx.fillStyle='rgba(0,0,0,.5)'; roundRect(8,8,w,26,8); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.textBaseline='middle'; ctx.fillText(txt,16,21.5);
+  const off=ds.pieces.filter(p=>!inView(p.x,p.y)).length;
+  if (off>0){
+    const t2=`画面の外のコマ：${off}（フルで見えます）`;
+    const w2=ctx.measureText(t2).width+16;
+    ctx.fillStyle='rgba(0,0,0,.5)'; roundRect(8,view.H-34,w2,26,8); ctx.fill();
+    ctx.fillStyle='#ffd27a'; ctx.fillText(t2,16,view.H-20.5);
+  }
+  ctx.restore();
+}
+function roundRect(x,y,w,h,r){
+  ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+const ORDER={b:0, r:1, ball:2};
+function render(){
+  drawPitch();
+  const ds=displayState(), pr=pieceR();
+  drawTrails(ds);
+  for (const {a,al} of ds.arrows) drawArrow(a, al, pr);
+  if (drawing) drawArrow({k:drawing.k, pts:drawing.pts}, 0.9, pr);
+  ds.pieces.sort((a,b)=>ORDER[a.t]-ORDER[b.t]).forEach(p=>drawPiece(p,pr));
+  drawLabels(ds);
+}
+
+/* ========== 毎フレームの処理 ========== */
+let shownIdx=-1, shownN=-1, shownPlaying=null;
+function frame(ts){
+  if (playing){
+    if (lastTs==null) lastTs=ts;
+    const dt=Math.min(0.1,(ts-lastTs)/1000); lastTs=ts;
+    playT += dt*speed/SCENE_SEC;
+    const end = stopAt!=null ? stopAt : nScenes()-1;
+    if (playT>=end){ playT=end; playing=false; stopAt=null; lastTs=null; }
+    dirty=true;
+  }
+  if (dirty || recording){ render(); dirty=false; }
+  const idx=Math.floor(playT+1e-6);
+  if (idx!==shownIdx || nScenes()!==shownN || playing!==shownPlaying) updateSceneUI();
+  requestAnimationFrame(frame);
+}
+
+/* ========== 画面の操作（ボタンの状態） ========== */
+function updateSceneUI(){
+  const box=$('#scenes'), n=nScenes(), idx=Math.min(n-1, Math.floor(playT+1e-6));
+  if (n!==shownN){
+    box.innerHTML='';
+    for (let i=0;i<n;i++){
+      const b=document.createElement('button'); b.textContent='場面'+(i+1);
+      b.onclick=()=>{ pause(); playT=i; dirty=true; };
+      box.appendChild(b);
+    }
+    const add=document.createElement('button'); add.textContent='＋次の場面'; add.style.background='#2e7d43';
+    add.onclick=addScene; box.appendChild(add);
+    const del=document.createElement('button'); del.textContent='🗑 この場面を消す';
+    del.onclick=deleteScene; box.appendChild(del);
+  }
+  [...box.children].forEach((b,i)=>b.classList.toggle('on', i<n && i===idx));
+  if (idx!==shownIdx && box.children[idx]) box.children[idx].scrollIntoView({block:'nearest', inline:'nearest'});
+  $('#playBtn').textContent = playing ? '⏸' : '▶';
+  shownIdx=idx; shownN=n; shownPlaying=playing;
+}
+function updateUI(){
+  document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('on', b.dataset.tool===tool));
+  document.querySelectorAll('[data-court]').forEach(b=>b.classList.toggle('on', b.dataset.court===S.court));
+  document.querySelectorAll('[data-speed]').forEach(b=>b.classList.toggle('on', +b.dataset.speed===speed));
+  $('#trailBtn').classList.toggle('on', showTrails);
+  if (document.activeElement!==$('#name')) $('#name').value=S.name;
+  shownN=-1; dirty=true;
+}
+
+/* ========== 再生 ========== */
+function play(){
+  if (recording) return;
+  if (nScenes()<2){ toast('「＋次の場面」で場面を2つ以上つくると再生できます'); return; }
+  if (playT>=nScenes()-1-1e-6) playT=0;
+  stopAt=null; playing=true; lastTs=null;
+}
+function pause(){ playing=false; stopAt=null; lastTs=null; dirty=true; }
+function stepNext(){
+  if (recording) return;
+  const n=nScenes(); const target=Math.min(n-1, Math.floor(playT+1e-6)+1);
+  if (target===Math.floor(playT+1e-6) && playT>=n-1-1e-6){ toast('最後の場面です'); return; }
+  stopAt=target; playing=true; lastTs=null;
+}
+function stepPrev(){
+  if (recording) return;
+  pause(); playT=Math.max(0, Math.ceil(playT-1e-6)-1);
+}
+function snapToScene(){ if (playing) pause(); playT=curIdx(); }
+
+/* ========== 場面 ========== */
+function addScene(){
+  snapToScene();
+  const i=curIdx(), sc=S.scenes[i];
+  S.scenes.splice(i+1, 0, {p:sc.p.map(p=>({...p})), a:[]});
+  playT=i+1; changed();
+  toast(`場面${i+2}をつくりました。コマを動かしてください`);
+}
+async function deleteScene(){
+  snapToScene();
+  if (nScenes()<=1){ toast('場面が1つだけのときは消せません'); return; }
+  const i=curIdx();
+  if (!await ask(`場面${i+1}を消しますか？`, {ok:'消す', danger:true})) return;
+  S.scenes.splice(i,1); playT=Math.min(i, nScenes()-1); changed();
+}
+
+/* ========== コマ ========== */
+function addPiece(t){
+  snapToScene();
+  const i=curIdx(), sc=S.scenes[i];
+  if (t==='ball' && sc.p.some(p=>p.t==='ball')){ toast('ボールはすでにあります'); return; }
+  const R=view.R, cy=Math.max(0,R.y0)+(Math.min(FL,R.y1)-Math.max(0,R.y0))/2;
+  const j=()=>(Math.random()-0.5)*6;
+  const pos = t==='r' ? [28+j(), cy+6+j()] : t==='b' ? [40+j(), cy-6+j()] : [34, cy];
+  const n = t==='ball' ? 0 : Math.max(0, ...sc.p.filter(p=>p.t===t).map(p=>p.n))+1;
+  const p={id:S.nextId++, t, n, x:pos[0], y:pos[1]};
+  for (let k=i;k<nScenes();k++) S.scenes[k].p.push({...p});
+  changed();
+}
+function removePiece(id){
+  for (let k=curIdx();k<nScenes();k++) S.scenes[k].p=S.scenes[k].p.filter(p=>p.id!==id);
+  changed();
+}
+async function editNumber(p){
+  if (p.t==='ball') return;
+  const v=await ask('背番号を入れてください（0〜99）', {input:String(p.n), numeric:true, ok:'決定'});
+  if (v==null) return;
+  const n=parseInt(String(v).replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)),10);
+  if (isNaN(n) || n<0 || n>99){ toast('0〜99の数字を入れてください'); return; }
+  S.scenes.forEach(sc=>sc.p.forEach(q=>{ if (q.id===p.id) q.n=n; }));
+  changed();
+}
+
+/* ========== 指・マウスの操作 ========== */
+function evPos(e){ const r=canvas.getBoundingClientRect(); return [e.clientX-r.left, e.clientY-r.top]; }
+function hitPiece(sx,sy){
+  const pr=pieceR();
+  const list=curScene().p.slice().sort((a,b)=>ORDER[b.t]-ORDER[a.t]);
+  let best=null, bd=1e9;
+  for (const p of list){
+    const [x,y]=toScreen(p.x,p.y), d=Math.hypot(x-sx,y-sy);
+    const lim=(p.t==='ball'? pr*0.62 : pr)+8;
+    if (d<lim && d<bd){ best=p; bd=d; }
+  }
+  return best;
+}
+function hitArrow(sx,sy){
+  const sc=curScene();
+  for (let k=sc.a.length-1;k>=0;k--){
+    const pts=sc.a[k].pts.map(q=>toScreen(q[0],q[1]));
+    for (let i=0;i<pts.length-1;i++) if (segDist(sx,sy,pts[i],pts[i+1])<12) return k;
+  }
+  return -1;
+}
+function segDist(px,py,a,b){
+  const dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy;
+  let t=L?((px-a[0])*dx+(py-a[1])*dy)/L:0; t=Math.max(0,Math.min(1,t));
+  return Math.hypot(px-(a[0]+t*dx), py-(a[1]+t*dy));
+}
+canvas.addEventListener('pointerdown', e=>{
+  if (recording || drag || drawing) return;
+  e.preventDefault();
+  snapToScene();
+  try { canvas.setPointerCapture(e.pointerId); } catch(_){}
+  const [sx,sy]=evPos(e);
+  if (tool==='move'){
+    const p=hitPiece(sx,sy);
+    if (p){ const [fx,fy]=toField(sx,sy); drag={id:p.id, pid:e.pointerId, start:[sx,sy], moved:false, off:[p.x-fx,p.y-fy]}; }
+  } else if (tool==='pass' || tool==='run'){
+    drawing={k:tool, pid:e.pointerId, pts:[toField(sx,sy)], last:[sx,sy], len:0};
+  } else if (tool==='erase'){
+    const p=hitPiece(sx,sy);
+    if (p){ removePiece(p.id); return; }
+    const k=hitArrow(sx,sy);
+    if (k>=0){ curScene().a.splice(k,1); changed(); }
+  }
+  dirty=true;
+});
+canvas.addEventListener('pointermove', e=>{
+  const [sx,sy]=evPos(e);
+  if (drag && e.pointerId===drag.pid){
+    if (!drag.moved && Math.hypot(sx-drag.start[0], sy-drag.start[1])>5) drag.moved=true;
+    if (drag.moved){
+      const p=curScene().p.find(q=>q.id===drag.id);
+      if (p){ const [fx,fy]=toField(sx,sy); [p.x,p.y]=clampField(fx+drag.off[0], fy+drag.off[1]); dirty=true; }
+    }
+  } else if (drawing && e.pointerId===drawing.pid){
+    const d=Math.hypot(sx-drawing.last[0], sy-drawing.last[1]);
+    if (d>=6){ drawing.pts.push(toField(sx,sy)); drawing.last=[sx,sy]; drawing.len+=d; dirty=true; }
+  }
+});
+function pointerEnd(e){
+  if (drag && e.pointerId===drag.pid){
+    const d=drag; drag=null;
+    if (d.moved) changed();
+    else {
+      const now=performance.now();
+      if (lastTap && lastTap.id===d.id && now-lastTap.t<450){
+        lastTap=null;
+        const p=curScene().p.find(q=>q.id===d.id);
+        if (p) setTimeout(()=>editNumber(p), 10);
+      } else lastTap={id:d.id, t:now};
+    }
+    dirty=true;
+  } else if (drawing && e.pointerId===drawing.pid){
+    const d=drawing; drawing=null;
+    if (e.type==='pointerup' && d.len>=20){
+      const [sx,sy]=evPos(e); const last=toField(sx,sy);
+      d.pts.push(last);
+      curScene().a.push({k:d.k, pts:d.pts.map(q=>[round1(q[0]),round1(q[1])])});
+      changed();
+    }
+    dirty=true;
+  }
+}
+canvas.addEventListener('pointerup', pointerEnd);
+canvas.addEventListener('pointercancel', pointerEnd);
+const round1=v=>Math.round(v*10)/10;
+
+/* ========== 自動の一時保存 ========== */
+let saveTimer=null;
+function changed(){
+  dirty=true; shownN=-1;
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(()=>{ try{ localStorage.setItem(KEY_CUR, JSON.stringify(S)); }catch(_){} }, 400);
+}
+
+/* ========== データの確認（壊れたファイル対策） ========== */
+function normalize(o){
+  if (!o || !Array.isArray(o.scenes) || !o.scenes.length) throw new Error('bad');
+  const num=v=>{ const n=Number(v); return isFinite(n)?n:0; };
+  const out={
+    name:String(o.name||'作戦').slice(0,60),
+    court:COURTS[o.court]?o.court:'full',
+    scenes:o.scenes.map(sc=>({
+      p:(Array.isArray(sc.p)?sc.p:[]).map(p=>({id:num(p.id), t:['r','b','ball'].includes(p.t)?p.t:'r',
+        n:Math.max(0,Math.min(99,Math.round(num(p.n)))), x:num(p.x), y:num(p.y)})),
+      a:(Array.isArray(sc.a)?sc.a:[]).map(a=>({k:a.k==='run'?'run':'pass',
+        pts:(Array.isArray(a.pts)?a.pts:[]).map(q=>[num(q[0]),num(q[1])])})).filter(a=>a.pts.length>=2),
+    })),
+  };
+  let mx=0; out.scenes.forEach(sc=>sc.p.forEach(p=>{ if (p.id>mx) mx=p.id; }));
+  out.nextId=mx+1;
+  return out;
+}
+function loadStrategy(o){
+  pause(); S=normalize(o); playT=0; layout(); updateUI(); changed();
+}
+
+/* ========== 名前を付けて保存・開く ========== */
+function getSaved(){ try{ return JSON.parse(localStorage.getItem(KEY_SAVED))||{}; }catch(_){ return {}; } }
+async function askName(){
+  let name=$('#name').value.trim();
+  if (!name){ name=await ask('作戦の名前を入れてください', {input:'', ok:'決定'}); if (!name || !name.trim()) return null; name=name.trim().slice(0,60); }
+  S.name=name; $('#name').value=name;
+  return name;
+}
+async function saveLocal(){
+  const name=await askName(); if (!name) return;
+  const all=getSaved();
+  if (all[name] && !await ask(`「${name}」はすでにあります。上書きしますか？`, {ok:'上書きする'})) return;
+  all[name]={data:JSON.parse(JSON.stringify(S)), savedAt:Date.now()};
+  try{ localStorage.setItem(KEY_SAVED, JSON.stringify(all)); toast(`「${name}」を保存しました`); }
+  catch(_){ toast('保存できませんでした（空き容量が足りない可能性があります）'); }
+  changed();
+}
+/* ========== ページの外の機能（claude.ai に置いたとき） ========== */
+const hasClaude = () => !!(window.claude && typeof window.claude.use === 'function');
+async function useCap(name){
+  if (!hasClaude()) return null;
+  try { return await window.claude.use(name); } catch(_){ return null; }
+}
+
+/* ========== 開く（この端末・チーム） ========== */
+function itemRow(name, sub, buttons){
+  const it=document.createElement('div'); it.className='list-item';
+  const nm=document.createElement('div'); nm.className='nm'; nm.textContent=name;
+  const sm=document.createElement('small'); sm.textContent=sub; nm.appendChild(sm);
+  it.appendChild(nm);
+  for (const [label, fn, danger] of buttons){
+    const b=document.createElement('button'); b.textContent=label; b.onclick=fn;
+    if (danger) b.style.background='#5a2323';
+    it.appendChild(b);
+  }
+  return it;
+}
+const fmtDate = ms => { const d=new Date(ms); return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`; };
+
+function openList(){
+  const body=document.createElement('div');
+  // チームの作戦
+  const h1=document.createElement('div'); h1.className='sec'; h1.textContent='チームの作戦（部員も見られる）';
+  const teamBox=document.createElement('div');
+  teamBox.innerHTML='<p class="note">読み込み中…</p>';
+  body.append(h1, teamBox);
+  // この端末
+  const h2=document.createElement('div'); h2.className='sec'; h2.textContent='この端末に保存した作戦';
+  body.appendChild(h2);
+  const all=getSaved(), names=Object.keys(all).sort((a,b)=>all[b].savedAt-all[a].savedAt);
+  if (!names.length){ const p=document.createElement('p'); p.className='note'; p.textContent='まだありません。上の「💾 保存」で保存できます。'; body.appendChild(p); }
+  for (const nm of names){
+    const sc=(all[nm].data && all[nm].data.scenes) ? all[nm].data.scenes.length : 0;
+    body.appendChild(itemRow(nm, `${fmtDate(all[nm].savedAt)} 保存・場面${sc}`, [
+      ['開く', ()=>{ try{ loadStrategy(all[nm].data); closeModal(); toast(`「${nm}」を開きました`); }catch(_){ toast('開けませんでした'); } }],
+      ['削除', async ()=>{
+        if (!await ask(`この端末の「${nm}」を削除しますか？\nこの操作は元に戻せません。`, {ok:'削除する', danger:true})){ openList(); return; }
+        const a=getSaved(); delete a[nm];
+        try{ localStorage.setItem(KEY_SAVED, JSON.stringify(a)); }catch(_){ toast('削除できませんでした'); }
+        openList(); }, true],
+    ]));
+  }
+  showModal('作戦を開く', body);
+  loadTeamList(teamBox);
+}
+async function loadTeamList(box){
+  const note = t => { box.innerHTML=''; const p=document.createElement('p'); p.className='note'; p.textContent=t; box.appendChild(p); };
+  if (!hasClaude()){ note('チームの作戦は claude.ai 版のページで使えます。ここでは、顧問から送られた「作戦コード」を「☰ その他」→「作戦コードから開く」に貼り付けてください。'); return; }
+  const timer=setTimeout(()=>note('チームの作戦をまだ読み込めません。通信の状態を確かめてください。'), 10000);
+  const db=await useCap('db');
+  if (!db){ clearTimeout(timer); note('ここではチームの作戦を読めません（claude.ai にログインして開いてください）。'); return; }
+  let snap;
+  try { snap=await db.collection('plays').orderBy('updatedAt','desc').limit(200).get(); }
+  catch(_){ clearTimeout(timer); note('チームの作戦を読み込めませんでした。'); return; }
+  clearTimeout(timer);
+  box.innerHTML='';
+  if (snap.empty){ note('まだありません。顧問が「☰ その他」→「チームに公開する」で追加できます。'); return; }
+  for (const d of snap.docs){
+    const v=d.data()||{};
+    const name=String(v.name||'作戦');
+    box.appendChild(itemRow(name, `${v.updatedAt?fmtDate(Number(v.updatedAt)):''} 公開・場面${Number(v.scenes)||'?'}`, [
+      ['開く', ()=>{ try{ loadStrategy(JSON.parse(String(v.data))); closeModal(); toast(`「${name}」を開きました`); }catch(_){ toast('開けませんでした'); } }],
+      ['削除', async ()=>{
+        if (!await ask(`チームの作戦から「${name}」を削除しますか？\n部員も見られなくなります。元に戻せません。`, {ok:'削除する', danger:true})){ openList(); return; }
+        try{ await db.collection('plays').doc(d.id).delete(); toast('削除しました'); }
+        catch(e){ toast(e && e.code==='invalid_argument' ? '削除できるのは、このページの持ち主か編集者だけです' : '削除できませんでした'); }
+        openList(); }, true],
+    ]));
+  }
+}
+async function publishTeam(){
+  closeModal();
+  if (!hasClaude()){ toast('チームに公開するには、ネット上のページで開いてください'); return; }
+  const name=await askName(); if (!name) return;
+  const db=await useCap('db');
+  if (!db){ toast('ここではチームに公開できません（claude.ai にログインして開いてください）'); return; }
+  try{
+    const col=db.collection('plays');
+    const q=await col.where('name','==',name).limit(1).get();
+    let ref;
+    if (!q.empty){
+      if (!await ask(`チームの作戦に「${name}」がすでにあります。上書きしますか？`, {ok:'上書きする'})) return;
+      ref=col.doc(q.docs[0].id);
+    } else ref=col.doc();
+    const data=normalize(JSON.parse(JSON.stringify(S)));
+    delete data.nextId;
+    await ref.set({name, data:JSON.stringify(data), scenes:nScenes(), updatedAt:Date.now()});
+    toast(`「${name}」をチームに公開しました`);
+  }catch(e){
+    const c=e && e.code;
+    toast(c==='invalid_argument' ? 'チームに公開できるのは、このページの持ち主か編集者だけです'
+      : c==='quota_exceeded' ? '公開できる数の上限です。古い作戦を削除してください'
+      : '公開できませんでした。少し待ってもう一度試してください');
+  }
+}
+
+/* ========== ファイル・作戦コード・画像・動画 ========== */
+const safeName=()=>(S.name||'作戦').replace(/[\\/:*?"<>|]/g,'_');
+async function download(blob, filename){
+  if (hasClaude()){
+    const dl=await useCap('downloads');
+    if (!dl){ toast('ここではファイルを保存できません'); return false; }
+    try{ await dl.save({filename, data:blob}); return true; }
+    catch(e){
+      const c=e && e.code;
+      toast(c==='declined' ? '保存をやめました'
+        : c==='host_unavailable' ? 'このアプリでは保存できません。ブラウザやPCで開いてください'
+        : c==='rate_limited' ? '少し待ってからもう一度試してください'
+        : '保存できませんでした');
+      return false;
+    }
+  }
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 30000);
+  return true;
+}
+async function exportFile(){
+  closeModal();
+  const data={app:'soccer-board', v:1, ...S};
+  if (await download(new Blob([JSON.stringify(data)],{type:'application/json'}), safeName()+'.json')) toast('ファイルに書き出しました');
+}
+$('#fileIn').addEventListener('change', async e=>{
+  const f=e.target.files[0]; e.target.value='';
+  if (!f) return;
+  try{ loadStrategy(JSON.parse(await f.text())); closeModal(); toast(`「${S.name}」を読み込みました`); }
+  catch(_){ toast('このファイルは読み込めませんでした'); }
+});
+function b64url(bytes){
+  let s=''; const u=new Uint8Array(bytes);
+  for (let i=0;i<u.length;i+=0x8000) s+=String.fromCharCode.apply(null, u.subarray(i,i+0x8000));
+  return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function unb64url(str){
+  const s=atob(str.replace(/-/g,'+').replace(/_/g,'/'));
+  const u=new Uint8Array(s.length); for (let i=0;i<s.length;i++) u[i]=s.charCodeAt(i); return u;
+}
+function compact(){
+  return {n:S.name, c:S.court, s:S.scenes.map(sc=>({
+    p:sc.p.map(p=>[p.id,p.t,p.n,round1(p.x),round1(p.y)]),
+    a:sc.a.map(a=>[a.k==='pass'?0:1, a.pts.flatMap(q=>[round1(q[0]),round1(q[1])])]),
+  }))};
+}
+function expand(c){
+  return {name:c.n, court:c.c, scenes:c.s.map(sc=>({
+    p:sc.p.map(q=>({id:q[0],t:q[1],n:q[2],x:q[3],y:q[4]})),
+    a:sc.a.map(q=>{ const pts=[]; for (let i=0;i<q[1].length;i+=2) pts.push([q[1][i],q[1][i+1]]); return {k:q[0]?'run':'pass', pts}; }),
+  }))};
+}
+async function encodeShare(){
+  const json=JSON.stringify(compact());
+  if (window.CompressionStream){
+    const buf=await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+    return 'z'+b64url(buf);
+  }
+  return 'j'+b64url(new TextEncoder().encode(json));
+}
+async function decodeShare(str){
+  const bytes=unb64url(str.slice(1));
+  let json;
+  if (str[0]==='z'){
+    if (!window.DecompressionStream) throw new Error('old browser');
+    json=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  } else json=new TextDecoder().decode(bytes);
+  return expand(JSON.parse(json));
+}
+async function copyCode(){
+  let code;
+  try{ code='作戦コード：'+S.name+'\nSB1:'+await encodeShare(); }catch(_){ toast('作戦コードを作れませんでした'); return; }
+  const body=document.createElement('div');
+  body.innerHTML=`<p class="note">この文字をコピーして、LINEやメールで送ってください。受け取った人は、このアプリの「☰ その他」→「作戦コードから開く」に貼り付けると、同じ作戦（場面・矢印も）を見られます。</p>
+    <textarea readonly></textarea>
+    <div class="row"><button id="cpBtn">📋 コピーする</button></div>`;
+  body.querySelector('textarea').value=code;
+  showModal('作戦コード', body);
+  $('#cpBtn').onclick=()=>{
+    const fallback=()=>{ const ta=body.querySelector('textarea'); ta.focus(); ta.select(); try{ document.execCommand('copy'); toast('コピーしました'); }catch(_){ toast('文字を長押しして全部選び、コピーしてください'); } };
+    try{ navigator.clipboard.writeText(code).then(()=>toast('コピーしました'), fallback); }catch(_){ fallback(); }
+  };
+}
+function openCode(){
+  const body=document.createElement('div');
+  body.innerHTML=`<p class="note">送られてきた作戦コード（「SB1:」で始まる文字）を、下に貼り付けてください。メッセージ全体を貼り付けても大丈夫です。</p>
+    <textarea placeholder="ここに貼り付け"></textarea>
+    <div class="row"><button id="ocBtn" style="background:#2e7d43">開く</button></div>`;
+  showModal('作戦コードから開く', body);
+  $('#ocBtn').onclick=async()=>{
+    const m=body.querySelector('textarea').value.match(/SB1:\s*([A-Za-z0-9_-]+)/);
+    if (!m){ toast('作戦コードが見つかりません'); return; }
+    try{ loadStrategy(await decodeShare(m[1])); closeModal(); toast(`「${S.name}」を開きました`); }
+    catch(_){ toast('この作戦コードは開けませんでした'); }
+  };
+}
+function saveImage(){
+  render();
+  canvas.toBlob(async b=>{ if (b && await download(b, `${safeName()}_場面${curIdx()+1}.png`)) toast('画像を保存しました'); }, 'image/png');
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function saveVideo(){
+  if (nScenes()<2){ toast('場面が2つ以上あるときに動画にできます'); return; }
+  if (!canvas.captureStream || !window.MediaRecorder){ toast('この端末・ブラウザは動画の保存に対応していません'); return; }
+  const types=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
+  const mime=types.find(t=>{ try{ return MediaRecorder.isTypeSupported(t); }catch(_){ return false; } })||'';
+  closeModal();
+  let rec, chunks=[];
+  try{
+    const stream=canvas.captureStream(30);
+    rec=new MediaRecorder(stream, mime?{mimeType:mime, videoBitsPerSecond:6e6}:{});
+  }catch(_){ toast('動画の保存を始められませんでした'); return; }
+  rec.ondataavailable=e=>{ if (e.data && e.data.size) chunks.push(e.data); };
+  const stopped=new Promise(r=>rec.onstop=r);
+  pause(); playT=0; recording=true; $('#recbar').style.display='block'; dirty=true;
+  rec.start(250);
+  await sleep(800);
+  playing=true; lastTs=null; stopAt=null;
+  while (playing) await sleep(50);
+  await sleep(1000);
+  rec.stop(); await stopped;
+  recording=false; $('#recbar').style.display='none'; dirty=true;
+  const type=rec.mimeType || mime || 'video/webm';
+  const blob=new Blob(chunks,{type});
+  const ok=await download(blob, safeName()+(type.includes('mp4')?'.mp4':'.webm'));
+  if (ok) toast('動画を保存しました');
+}
+
+/* ========== 小さな画面（お知らせ・ウィンドウ） ========== */
+let toastTimer=null;
+function toast(msg){
+  const t=$('#toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('show'), 2800);
+}
+let onModalClose=null;
+function showModal(title, body){
+  if (onModalClose){ const f=onModalClose; onModalClose=null; f(); }
+  $('#mTitle').textContent=title; const mb=$('#mBody'); mb.innerHTML='';
+  if (typeof body==='string') mb.innerHTML=body; else mb.appendChild(body);
+  $('#modal').classList.add('show');
+}
+function closeModal(){
+  $('#modal').classList.remove('show');
+  if (onModalClose){ const f=onModalClose; onModalClose=null; f(); }
+}
+$('#mClose').onclick=closeModal;
+$('#modal').addEventListener('click', e=>{ if (e.target.id==='modal') closeModal(); });
+/* 確認・入力のウィンドウ（はい→true／入力した文字、やめる→false／null） */
+function ask(msg, {input=null, numeric=false, ok='OK', cancel='やめる', danger=false}={}){
+  return new Promise(resolve=>{
+    const body=document.createElement('div');
+    const p=document.createElement('p'); p.className='note'; p.style.whiteSpace='pre-line'; p.style.fontSize='15px'; p.textContent=msg;
+    body.appendChild(p);
+    let inp=null;
+    if (input!==null){
+      inp=document.createElement('input'); inp.type='text'; inp.className='inp'; inp.value=input; inp.maxLength=60;
+      if (numeric){ inp.inputMode='numeric'; inp.maxLength=3; }
+      body.appendChild(inp);
+    }
+    const row=document.createElement('div'); row.className='row'; row.style.justifyContent='flex-end';
+    const bc=document.createElement('button'); bc.textContent=cancel;
+    const bo=document.createElement('button'); bo.textContent=ok; bo.style.background=danger?'#c62828':'#2e7d43'; bo.style.minWidth='90px';
+    row.append(bc, bo); body.appendChild(row);
+    showModal(input!==null ? '入力' : '確認', body);
+    let done=false;
+    const finish=v=>{ if (done) return; done=true; onModalClose=null; $('#modal').classList.remove('show'); resolve(v); };
+    onModalClose=()=>finish(input!==null ? null : false);
+    bc.onclick=()=>finish(input!==null ? null : false);
+    bo.onclick=()=>finish(input!==null ? inp.value : true);
+    if (inp){
+      inp.addEventListener('keydown', e=>{ if (e.key==='Enter'){ e.preventDefault(); bo.click(); } });
+      setTimeout(()=>{ inp.focus(); inp.select(); }, 30);
+    }
+  });
+}
+
+function moreMenu(){
+  const body=document.createElement('div'); body.className='menu';
+  const items=[
+    ['📢 チームに公開する（部員が見られる）', publishTeam],
+    ['🔗 作戦コードをコピー（LINEなどで送る）', copyCode],
+    ['📋 作戦コードから開く', openCode],
+    ['⬇ ファイルに書き出す', exportFile],
+    ['⬆ ファイルから読み込む', ()=>$('#fileIn').click()],
+    ['🖼 画像で保存（今の場面）', ()=>{ closeModal(); setTimeout(saveImage, 50); }],
+    ['🎬 動画で保存（場面1から最後まで）', saveVideo],
+    ['📄 新しい作戦をつくる', async ()=>{
+      if (await ask('今の作戦を閉じて、新しい作戦をつくりますか？\n（保存していない変更は消えます）', {ok:'新しくする'})){
+        pause(); newStrategy(); layout(); updateUI(); changed(); } }],
+  ];
+  if (!hasClaude()) items.shift();   // claude.ai の外では「チームに公開」は使えない
+  for (const [label, fn] of items){ const b=document.createElement('button'); b.textContent=label; b.onclick=fn; body.appendChild(b); }
+  showModal('その他', body);
+}
+function formationMenu(){
+  const opts=FORMS.map(f=>`<option>${f}</option>`).join('');
+  const body=document.createElement('div');
+  body.innerHTML=`<p class="note">今の場面のコマを、選んだ並びに置き直します。今のコートの種類（フル・敵陣・自陣）に合わせて並べます。</p>
+    <div class="row"><span class="dot" style="background:#e53935"></span>味方<select id="fR">${opts}</select><button id="fRb">味方を並べる</button></div>
+    <div class="row"><span class="dot" style="background:#1e66d0"></span>相手<select id="fB">${opts}</select><button id="fBb">相手を並べる</button></div>
+    <div class="row"><button id="fAll" style="background:#2e7d43">両方並べる</button></div>`;
+  showModal('並び（フォーメーション）', body);
+  const go=teams=>{ snapToScene(); teams.forEach(t=>applyFormation(t, $(t==='r'?'#fR':'#fB').value)); changed(); closeModal(); toast('並べました'); };
+  $('#fRb').onclick=()=>go(['r']); $('#fBb').onclick=()=>go(['b']); $('#fAll').onclick=()=>go(['r','b']);
+}
+function helpMenu(){
+  showModal('使い方', `<div class="help">
+  <p><b>① 並べる</b>：「動かす」を選んで、コマやボールを指でつまんで動かします。コマを<b>2回続けてタップ</b>すると背番号を変えられます。</p>
+  <p><b>② 矢印</b>：「パス」（黄色の点線）か「ラン」（白い線）を選び、コートの上を指でなぞります。</p>
+  <p><b>③ 場面をつくる</b>：下の「＋次の場面」を押すと、今の配置をまねた次の場面ができます。そこでコマを動かします。</p>
+  <p><b>④ 再生</b>：▶ で場面1から順に動きます。▶| で1場面だけ進み、◀ で1つ戻ります。0.5× / 1× / 2× で速さを変えられます。</p>
+  <p><b>消す</b>：「消す」を選んでコマや矢印をタップします。コマはこの場面から後ろの場面で消えます。</p>
+  <p><b>保存</b>：上に作戦名を入れて「💾 保存」。保存先はこの端末の中です。「📂 開く」で呼び出せます。</p>
+  <p><b>チームの作戦</b>：顧問が「☰ その他」→「チームに公開する」を押すと、部員も「📂 開く」の「チームの作戦」から見られます。</p>
+  <p><b>ほかに渡す方法</b>：「☰ その他」から、作戦コード（LINEなどで送れる文字）・ファイル・画像・動画をつくれます。</p>
+  </div>`);
+}
+
+/* ========== ボタンのつなぎこみ ========== */
+document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{ tool=b.dataset.tool; updateUI(); });
+document.querySelectorAll('[data-court]').forEach(b=>b.onclick=()=>{ S.court=b.dataset.court; layout(); updateUI(); changed(); });
+document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>{ speed=+b.dataset.speed; updateUI(); });
+$('#addR').onclick=()=>addPiece('r'); $('#addB').onclick=()=>addPiece('b'); $('#addBall').onclick=()=>addPiece('ball');
+$('#formBtn').onclick=formationMenu;
+$('#trailBtn').onclick=()=>{ showTrails=!showTrails; updateUI(); };
+$('#clearArrows').onclick=()=>{ snapToScene(); const sc=curScene(); if (!sc.a.length){ toast('この場面に矢印はありません'); return; }
+  ask('この場面の矢印を全部消しますか？', {ok:'消す', danger:true}).then(y=>{ if (y){ sc.a=[]; changed(); } }); };
+$('#helpBtn').onclick=helpMenu;
+$('#playBtn').onclick=()=>playing?pause():play();
+$('#nextBtn').onclick=stepNext; $('#prevBtn').onclick=stepPrev;
+$('#firstBtn').onclick=()=>{ if (recording) return; pause(); playT=0; };
+$('#saveBtn').onclick=saveLocal; $('#openBtn').onclick=openList; $('#moreBtn').onclick=moreMenu;
+$('#name').addEventListener('input', e=>{ S.name=e.target.value; changed(); });
+document.addEventListener('keydown', e=>{
+  if (e.target.tagName==='INPUT' || e.target.tagName==='TEXTAREA') return;
+  if (e.key===' '){ e.preventDefault(); playing?pause():play(); }
+  else if (e.key==='ArrowRight') stepNext();
+  else if (e.key==='ArrowLeft') stepPrev();
+  else if (e.key==='Escape') closeModal();
+});
+new ResizeObserver(layout).observe($('#stage'));
+
+/* ========== はじまり ========== */
+(async function start(){
+  try{ const cur=JSON.parse(localStorage.getItem(KEY_CUR)); if (cur) S=normalize(cur); }catch(_){}
+  if (!S) newStrategy();
+  layout(); updateUI(); changed();
+  requestAnimationFrame(frame);
+  setTimeout(()=>{ useCap('downloads'); useCap('db'); }, 0);   // 先に準備しておく
+})();
+</script>
+</body>
+</html>
