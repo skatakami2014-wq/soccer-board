@@ -827,6 +827,19 @@ async function copyCode(){
     try{ navigator.clipboard.writeText(code).then(()=>toast('コピーしました'), fallback); }catch(_){ fallback(); }
   };
 }
+const SITE_URL='https://skatakami2014-wq.github.io/soccer-board/';
+function copySiteUrl(){
+  const body=document.createElement('div');
+  body.innerHTML=`<p class="note">部員はこのURLを開くだけで作戦ボードを使えます（登録やログインは不要）。コピーして LINE などで送ってください。</p>
+    <textarea readonly style="height:56px;font-size:14px"></textarea>
+    <div class="row"><button id="cuBtn">📋 URLをコピー</button></div>`;
+  body.querySelector('textarea').value=SITE_URL;
+  showModal('部員用サイトのURL', body);
+  $('#cuBtn').onclick=()=>{
+    const fallback=()=>{ const ta=body.querySelector('textarea'); ta.focus(); ta.select(); try{ document.execCommand('copy'); toast('コピーしました'); }catch(_){ toast('URLを長押ししてコピーしてください'); } };
+    try{ navigator.clipboard.writeText(SITE_URL).then(()=>toast('コピーしました'), fallback); }catch(_){ fallback(); }
+  };
+}
 function openCode(){
   const body=document.createElement('div');
   body.innerHTML=`<p class="note">送られてきた作戦コード（「SB1:」で始まる文字）を、下に貼り付けてください。メッセージ全体を貼り付けても大丈夫です。</p>
@@ -924,6 +937,7 @@ function moreMenu(){
   const body=document.createElement('div'); body.className='menu';
   const items=[
     ['📢 チームに公開する（部員が見られる）', publishTeam],
+    ['📱 部員用サイトのURLをコピー', copySiteUrl],
     ['🔗 作戦コードをコピー（LINEなどで送る）', copyCode],
     ['📋 作戦コードから開く', openCode],
     ['⬇ ファイルに書き出す', exportFile],
