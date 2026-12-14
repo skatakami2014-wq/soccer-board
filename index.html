@@ -18,6 +18,7 @@ button,select,input{font:inherit;color:inherit}
 button{background:#22402d;border:1px solid #315c40;border-radius:8px;padding:6px 10px;min-height:40px;
   cursor:pointer;white-space:nowrap;touch-action:manipulation}
 button:active{filter:brightness(1.25)}
+button:disabled{opacity:.35;cursor:default;filter:none}
 button.on{background:#f0c419;color:#1b1b1b;border-color:#f0c419;font-weight:700}
 select{background:#22402d;border:1px solid #315c40;border-radius:8px;padding:6px 8px;min-height:40px}
 
@@ -108,6 +109,9 @@ textarea{width:100%;height:80px;background:#0f1d15;color:#eef3ef;border:1px soli
   <button class="tool" data-tool="pass"><span class="ic">┅➤</span>パス</button>
   <button class="tool" data-tool="run"><span class="ic">━➤</span>ラン</button>
   <button class="tool" data-tool="erase"><span class="ic">✕</span>消す</button>
+  <div class="sep"></div>
+  <button class="tool" id="undoBtn" title="元に戻す（Ctrl+Z）"><span class="ic">↶</span>元に戻す</button>
+  <button class="tool" id="redoBtn" title="やり直し（Ctrl+Y）"><span class="ic">↷</span>やり直し</button>
   <div class="sep"></div>
   <button class="tool" id="addR"><span class="ic"><span class="dot" style="background:#e53935"></span></span>＋味方</button>
   <button class="tool" id="addB"><span class="ic"><span class="dot" style="background:#1e66d0"></span></span>＋相手</button>
@@ -300,17 +304,17 @@ function displayState(){
 /* ========== 描く ========== */
 function drawTrails(ds){
   if (!showTrails) return;
-  const maps=S.scenes.slice(0, ds.i+1).map(sc=>new Map(sc.p.map(p=>[p.id,p])));
+  // 1場面分だけ：止まっているときは「前の場面→今」、動いている途中は「動き始めた場面→今の位置」
+  const from = ds.f>0 ? ds.i : ds.i-1;
+  if (from<0) return;
+  const m=new Map(S.scenes[from].p.map(p=>[p.id,p]));
   ctx.save(); ctx.lineWidth=2; ctx.setLineDash([5,5]); ctx.lineCap='round';
   for (const p of ds.pieces){
-    let pts=[];
-    for (const m of maps){ const q=m.get(p.id); if (q) pts.push([q.x,q.y]); else pts=[]; }
-    pts.push([p.x,p.y]);
-    if (pts.length<2) continue;
+    const q=m.get(p.id);
+    if (!q || (Math.abs(q.x-p.x)<0.05 && Math.abs(q.y-p.y)<0.05)) continue;
     ctx.globalAlpha=0.85*p.al; ctx.strokeStyle=TRAIL[p.t];
-    ctx.beginPath();
-    pts.forEach((q,k)=>{ const [x,y]=toScreen(q[0],q[1]); k?ctx.lineTo(x,y):ctx.moveTo(x,y); });
-    ctx.stroke();
+    const [x1,y1]=toScreen(q.x,q.y), [x2,y2]=toScreen(p.x,p.y);
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
   }
   ctx.restore();
 }
@@ -598,8 +602,44 @@ canvas.addEventListener('pointercancel', pointerEnd);
 const round1=v=>Math.round(v*10)/10;
 
 /* ========== 自動の一時保存 ========== */
+/* ========== 元に戻す・やり直し ========== */
+let undoStack=[], redoStack=[], lastSnap=null;
+const snapOf=()=>JSON.stringify({court:S.court, nextId:S.nextId, scenes:S.scenes});
+function updateUndoUI(){ $('#undoBtn').disabled=!undoStack.length; $('#redoBtn').disabled=!redoStack.length; }
+function resetHistory(){ undoStack=[]; redoStack=[]; lastSnap=snapOf(); updateUndoUI(); }
+function recordHistory(){
+  const now=snapOf();
+  if (lastSnap!==null && now!==lastSnap){
+    undoStack.push({snap:lastSnap, idx:curIdx()});
+    if (undoStack.length>100) undoStack.shift();
+    redoStack=[];
+  }
+  lastSnap=now; updateUndoUI();
+}
+function restoreSnap(e){
+  const o=JSON.parse(e.snap);
+  S.court=o.court; S.nextId=o.nextId; S.scenes=o.scenes; lastSnap=e.snap;
+  playT=Math.max(0, Math.min(e.idx, nScenes()-1));
+  layout(); updateUI(); changed(false); updateUndoUI();
+}
+function undo(){
+  if (recording || drag || drawing) return;
+  pause();
+  if (!undoStack.length){ toast('これ以上は戻せません'); return; }
+  const e=undoStack.pop(); redoStack.push({snap:lastSnap, idx:curIdx()});
+  restoreSnap(e);
+}
+function redo(){
+  if (recording || drag || drawing) return;
+  pause();
+  if (!redoStack.length){ toast('これ以上はやり直せません'); return; }
+  const e=redoStack.pop(); undoStack.push({snap:lastSnap, idx:curIdx()});
+  restoreSnap(e);
+}
+
 let saveTimer=null;
-function changed(){
+function changed(record=true){
+  if (record) recordHistory();
   dirty=true; shownN=-1;
   clearTimeout(saveTimer);
   saveTimer=setTimeout(()=>{ try{ localStorage.setItem(KEY_CUR, JSON.stringify(S)); }catch(_){} }, 400);
@@ -624,7 +664,7 @@ function normalize(o){
   return out;
 }
 function loadStrategy(o){
-  pause(); S=normalize(o); playT=0; layout(); updateUI(); changed();
+  pause(); S=normalize(o); playT=0; layout(); updateUI(); changed(false); resetHistory();
 }
 
 /* ========== 名前を付けて保存・開く ========== */
@@ -946,7 +986,7 @@ function moreMenu(){
     ['🎬 動画で保存（場面1から最後まで）', saveVideo],
     ['📄 新しい作戦をつくる', async ()=>{
       if (await ask('今の作戦を閉じて、新しい作戦をつくりますか？\n（保存していない変更は消えます）', {ok:'新しくする'})){
-        pause(); newStrategy(); layout(); updateUI(); changed(); } }],
+        pause(); newStrategy(); layout(); updateUI(); changed(false); resetHistory(); } }],
   ];
   if (!hasClaude()) items.shift();   // claude.ai の外では「チームに公開」は使えない
   for (const [label, fn] of items){ const b=document.createElement('button'); b.textContent=label; b.onclick=fn; body.appendChild(b); }
@@ -970,6 +1010,8 @@ function helpMenu(){
   <p><b>③ 場面をつくる</b>：下の「＋次の場面」を押すと、今の配置をまねた次の場面ができます。そこでコマを動かします。</p>
   <p><b>④ 再生</b>：▶ で場面1から順に動きます。▶| で1場面だけ進み、◀ で1つ戻ります。0.5× / 1× / 2× で速さを変えられます。</p>
   <p><b>消す</b>：「消す」を選んでコマや矢印をタップします。コマはこの場面から後ろの場面で消えます。</p>
+  <p><b>元に戻す・やり直し</b>：「↶ 元に戻す」で1つ前の操作の前に戻り、「↷ やり直し」で戻した操作をもう一度行います（PCでは Ctrl+Z／Ctrl+Y も使えます）。</p>
+  <p><b>動いた跡</b>：1つ前の場面から今の場面までに動いた道を点線で表示します。</p>
   <p><b>保存</b>：上に作戦名を入れて「💾 保存」。保存先はこの端末の中です。「📂 開く」で呼び出せます。</p>
   <p><b>チームの作戦</b>：顧問が「☰ その他」→「チームに公開する」を押すと、部員も「📂 開く」の「チームの作戦」から見られます。</p>
   <p><b>ほかに渡す方法</b>：「☰ その他」から、作戦コード（LINEなどで送れる文字）・ファイル・画像・動画をつくれます。</p>
@@ -990,9 +1032,15 @@ $('#playBtn').onclick=()=>playing?pause():play();
 $('#nextBtn').onclick=stepNext; $('#prevBtn').onclick=stepPrev;
 $('#firstBtn').onclick=()=>{ if (recording) return; pause(); playT=0; };
 $('#saveBtn').onclick=saveLocal; $('#openBtn').onclick=openList; $('#moreBtn').onclick=moreMenu;
-$('#name').addEventListener('input', e=>{ S.name=e.target.value; changed(); });
+$('#name').addEventListener('input', e=>{ S.name=e.target.value; changed(false); });
+$('#undoBtn').onclick=undo; $('#redoBtn').onclick=redo;
 document.addEventListener('keydown', e=>{
   if (e.target.tagName==='INPUT' || e.target.tagName==='TEXTAREA') return;
+  if ((e.ctrlKey||e.metaKey) && !e.altKey){
+    const k=e.key.toLowerCase();
+    if (k==='z' && !e.shiftKey){ e.preventDefault(); undo(); return; }
+    if (k==='y' || (k==='z' && e.shiftKey)){ e.preventDefault(); redo(); return; }
+  }
   if (e.key===' '){ e.preventDefault(); playing?pause():play(); }
   else if (e.key==='ArrowRight') stepNext();
   else if (e.key==='ArrowLeft') stepPrev();
@@ -1004,7 +1052,7 @@ new ResizeObserver(layout).observe($('#stage'));
 (async function start(){
   try{ const cur=JSON.parse(localStorage.getItem(KEY_CUR)); if (cur) S=normalize(cur); }catch(_){}
   if (!S) newStrategy();
-  layout(); updateUI(); changed();
+  layout(); updateUI(); changed(false); resetHistory();
   requestAnimationFrame(frame);
   setTimeout(()=>{ useCap('downloads'); useCap('db'); }, 0);   // 先に準備しておく
 })();
