@@ -6,7 +6,8 @@
 <title>サッカー作戦ボード</title>
 <meta name="claude:search" content="サッカーの作戦ボード。緑のコートの上で赤（味方）と青（相手）の背番号付きコマとボールを指で動かし、パスやランの矢印を描ける。配置を場面ごとに記録して、選手が滑らかに動くアニメーションで再生できる。タクティクスボード、戦術ボード、フォーメーション作成ツール。">
 <style>.inp{width:100%;font-size:16px;background:#0f1d15;color:#eef3ef;border:1px solid #315c40;border-radius:8px;padding:10px;margin:4px 0;-webkit-user-select:text;user-select:text}
-.sec{margin:14px 0 4px;font-weight:700;font-size:15px;color:#f0c419}</style>
+.sec{margin:14px 0 4px;font-weight:700;font-size:15px;color:#f0c419}
+#acctBtn.in{background:#2e7d43;border-color:#3f9a57}</style>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#0f1d15;color:#eef3ef;
@@ -97,6 +98,7 @@ textarea{width:100%;height:80px;background:#0f1d15;color:#eef3ef;border:1px soli
   <button id="saveBtn">💾 保存</button>
   <button id="openBtn">📂 開く</button>
   <button id="moreBtn">☰ その他</button>
+  <button id="acctBtn" style="display:none">👤 ログイン</button>
   <div class="seg" id="courtSeg">
     <button data-court="full">フル</button>
     <button data-court="top">敵陣<span class="hide-sm">（上ゴール）</span></button>
@@ -675,13 +677,29 @@ async function askName(){
   S.name=name; $('#name').value=name;
   return name;
 }
+function putDevice(name, data){
+  const all=getSaved();
+  all[name]={data:JSON.parse(JSON.stringify(data)), savedAt:Date.now()};
+  try{ localStorage.setItem(KEY_SAVED, JSON.stringify(all)); return true; }catch(_){ return false; }
+}
 async function saveLocal(){
   const name=await askName(); if (!name) return;
+  if (cloud.user){
+    let exists;
+    try{ exists=await cloudGet(name); }
+    catch(_){
+      toast(putDevice(name,S) ? `通信できないため、「${name}」はこの端末にだけ保存しました` : '保存できませんでした');
+      changed(); return;
+    }
+    if (exists && !await ask(`アカウントに「${name}」がすでにあります。上書きしますか？`, {ok:'上書きする'})) return;
+    try{ await cloudPut(name, S); toast(`「${name}」を保存しました（スマホ・PC共通）`); }
+    catch(_){ toast(putDevice(name,S) ? `アカウントに保存できなかったので、この端末に保存しました` : '保存できませんでした'); }
+    changed(); return;
+  }
   const all=getSaved();
   if (all[name] && !await ask(`「${name}」はすでにあります。上書きしますか？`, {ok:'上書きする'})) return;
-  all[name]={data:JSON.parse(JSON.stringify(S)), savedAt:Date.now()};
-  try{ localStorage.setItem(KEY_SAVED, JSON.stringify(all)); toast(`「${name}」を保存しました`); }
-  catch(_){ toast('保存できませんでした（空き容量が足りない可能性があります）'); }
+  if (putDevice(name,S)) toast(cloudConfigured() ? `「${name}」をこの端末に保存しました（ログインするとPCでも見られます）` : `「${name}」を保存しました`);
+  else toast('保存できませんでした（空き容量が足りない可能性があります）');
   changed();
 }
 /* ========== ページの外の機能（claude.ai に置いたとき） ========== */
@@ -689,6 +707,153 @@ const hasClaude = () => !!(window.claude && typeof window.claude.use === 'functi
 async function useCap(name){
   if (!hasClaude()) return null;
   try { return await window.claude.use(name); } catch(_){ return null; }
+}
+
+/* ========== アカウント（スマホとPCで同じ作戦を見る） ========== */
+// ▼ Firebase の設定。Firebase コンソール →「プロジェクトの設定」→「マイアプリ」の firebaseConfig をここに貼り付けます。
+//   （この値は公開しても大丈夫です。データは下のルールで本人しか読み書きできません）
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCcBbrbsMeZHLxWq1GTyVKCS6vw9itb2A4",
+  authDomain: "soccer-board-97077.firebaseapp.com",
+  projectId: "soccer-board-97077",
+  appId: "1:475773816470:web:e64518f0a292deb6b37cb7",
+};
+const FB_BASE = 'https://www.gstatic.com/firebasejs/10.14.1/';
+const cloud = {ready:false, failed:false, user:null, auth:null, db:null, fa:null, fs:null};
+const cloudConfigured = () => !!FIREBASE_CONFIG.apiKey && !hasClaude();
+const inAppBrowser = () => /Line\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
+
+async function initCloud(){
+  if (!cloudConfigured()){ updateAcct(); return; }
+  updateAcct();
+  try{
+    const [fapp, fa, fs]=await Promise.all([
+      import(FB_BASE+'firebase-app.js'), import(FB_BASE+'firebase-auth.js'), import(FB_BASE+'firebase-firestore.js')]);
+    const app=fapp.initializeApp(FIREBASE_CONFIG);
+    cloud.fa=fa; cloud.fs=fs; cloud.auth=fa.getAuth(app); cloud.db=fs.getFirestore(app);
+    cloud.ready=true;
+    fa.getRedirectResult(cloud.auth).then(r=>{ if (r && r.user) toast('ログインしました'); }).catch(loginError);
+    fa.onAuthStateChanged(cloud.auth, u=>{ cloud.user=u; updateAcct(); });
+  }catch(_){ cloud.failed=true; }
+  updateAcct();
+}
+function userLabel(u){
+  const n=(u.displayName||u.email||'').split(/[\s@]/)[0];
+  return n.length>8 ? n.slice(0,8)+'…' : n;
+}
+function updateAcct(){
+  const b=$('#acctBtn');
+  if (!cloudConfigured()){ b.style.display='none'; return; }
+  b.style.display='';
+  b.classList.toggle('in', !!cloud.user);
+  b.textContent = cloud.user ? '☁ '+userLabel(cloud.user) : '👤 ログイン';
+}
+async function login(){
+  if (!cloud.ready){ toast(cloud.failed ? 'ログインの準備ができませんでした。通信を確かめて、ページを開き直してください' : '準備中です。少し待ってください'); return; }
+  const {GoogleAuthProvider, signInWithPopup, signInWithRedirect}=cloud.fa;
+  const pv=new GoogleAuthProvider(); pv.setCustomParameters({prompt:'select_account'});
+  try{ await signInWithPopup(cloud.auth, pv); closeModal(); toast('ログインしました'); }
+  catch(e){
+    const c=e && e.code;
+    if (c==='auth/popup-blocked' || c==='auth/operation-not-supported-in-this-environment'){
+      try{ await signInWithRedirect(cloud.auth, pv); }catch(e2){ loginError(e2); }
+      return;
+    }
+    loginError(e);
+  }
+}
+function loginError(e){
+  const c=e && e.code;
+  if (!c || c==='auth/popup-closed-by-user' || c==='auth/cancelled-popup-request') return;
+  toast(c==='auth/unauthorized-domain' ? 'このサイトが Firebase の「承認済みドメイン」に入っていません'
+    : c==='auth/network-request-failed' ? '通信できませんでした'
+    : 'ログインできませんでした（'+c+'）');
+}
+async function logout(){
+  if (!await ask('ログアウトしますか？\n（アカウントに保存した作戦は消えません）', {ok:'ログアウト'})) return;
+  try{ await cloud.fa.signOut(cloud.auth); toast('ログアウトしました'); }catch(_){ toast('ログアウトできませんでした'); }
+}
+const playsCol = () => cloud.fs.collection(cloud.db, 'users', cloud.user.uid, 'plays');
+const docIdOf = name => 'p_'+encodeURIComponent(name);
+const withTimeout = (pr, ms=12000) => Promise.race([pr, new Promise((_,rj)=>setTimeout(()=>rj({code:'timeout'}), ms))]);
+async function cloudGet(name){
+  const snap=await withTimeout(cloud.fs.getDoc(cloud.fs.doc(playsCol(), docIdOf(name))));
+  return snap.exists() ? snap.data() : null;
+}
+async function cloudPut(name, data, savedAt=Date.now()){
+  const d=normalize(JSON.parse(JSON.stringify(data))); delete d.nextId; d.name=name;
+  await withTimeout(cloud.fs.setDoc(cloud.fs.doc(playsCol(), docIdOf(name)),
+    {name, data:JSON.stringify(d), scenes:d.scenes.length, savedAt}));
+}
+async function cloudList(){
+  const q=cloud.fs.query(playsCol(), cloud.fs.orderBy('savedAt','desc'), cloud.fs.limit(500));
+  const snap=await withTimeout(cloud.fs.getDocs(q));
+  return snap.docs.map(d=>({id:d.id, ...d.data()}));
+}
+async function cloudDel(id){ await withTimeout(cloud.fs.deleteDoc(cloud.fs.doc(playsCol(), id))); }
+
+// この端末の作戦をアカウントへ移す（names を省略すると全部）
+async function moveToCloud(names){
+  const all=getSaved(); names=names||Object.keys(all);
+  let moved=0, kept=0, failed=0;
+  for (const nm of names){
+    const it=all[nm]; if (!it) continue;
+    try{
+      const ex=await cloudGet(nm);
+      if (ex && Number(ex.savedAt)>it.savedAt){ kept++; continue; }   // アカウントの方が新しいときは移さない
+      await cloudPut(nm, it.data, it.savedAt);
+      const a=getSaved(); delete a[nm]; localStorage.setItem(KEY_SAVED, JSON.stringify(a));
+      moved++;
+    }catch(_){ failed++; }
+  }
+  return {moved, kept, failed};
+}
+function acctMenu(){
+  const body=document.createElement('div');
+  if (!cloud.user){
+    body.innerHTML=`<p class="note">Googleアカウントでログインすると、保存した作戦が<b>スマホとPCで共通</b>になります。どの端末でも同じアカウントでログインすれば、同じ作戦を「📂 開く」から呼び出せます。</p>
+      ${inAppBrowser() ? '<p class="warn">LINEなどのアプリの中で開いているとログインできません。右上のメニューから「ブラウザで開く」（Safari／Chrome）を選んでください。</p>' : ''}
+      <div class="row"><button id="lgBtn" style="background:#2e7d43">Googleでログイン</button></div>`;
+    showModal('アカウント', body);
+    $('#lgBtn').onclick=login;
+    return;
+  }
+  const n=Object.keys(getSaved()).length;
+  body.innerHTML=`<p class="note">ログイン中：<b></b><br>「💾 保存」した作戦は、このアカウントに保存されます（スマホ・PC共通）。</p>
+    <div class="menu"></div>`;
+  body.querySelector('b').textContent=cloud.user.email||cloud.user.displayName||'';
+  const menu=body.querySelector('.menu');
+  const add=(label, fn)=>{ const b=document.createElement('button'); b.textContent=label; b.onclick=fn; menu.appendChild(b); };
+  if (n) add(`☁ この端末の作戦（${n}件）をアカウントに移す`, async ()=>{
+    closeModal(); toast('移しています…');
+    const r=await moveToCloud();
+    toast(`${r.moved}件を移しました`+(r.kept?`・${r.kept}件はアカウントの方が新しいので残しました`:'')+(r.failed?`・${r.failed}件は移せませんでした`:''));
+  });
+  add('🚪 ログアウト', ()=>{ closeModal(); logout(); });
+  showModal('アカウント', body);
+}
+async function loadCloudList(box){
+  const note = (t, withLogin) => {
+    box.innerHTML=''; const p=document.createElement('p'); p.className='note'; p.textContent=t; box.appendChild(p);
+    if (withLogin){ const r=document.createElement('div'); r.className='row'; const b=document.createElement('button');
+      b.textContent='👤 ログインする'; b.style.background='#2e7d43'; b.onclick=()=>{ closeModal(); acctMenu(); }; r.appendChild(b); box.appendChild(r); }
+  };
+  if (!cloud.user){ note('ログインすると、スマホとPCで同じ作戦を見られます。', true); return; }
+  note('読み込み中…');
+  let list;
+  try{ list=await cloudList(); }catch(_){ note('アカウントの作戦を読み込めませんでした。通信の状態を確かめてください。'); return; }
+  box.innerHTML='';
+  if (!list.length){ note('まだありません。「💾 保存」で保存すると、ここに出ます。'); return; }
+  for (const v of list){
+    const name=String(v.name||'作戦');
+    box.appendChild(itemRow(name, `${v.savedAt?fmtDate(Number(v.savedAt)):''} 保存・場面${Number(v.scenes)||'?'}`, [
+      ['開く', ()=>{ try{ loadStrategy(JSON.parse(String(v.data))); closeModal(); toast(`「${name}」を開きました`); }catch(_){ toast('開けませんでした'); } }],
+      ['削除', async ()=>{
+        if (!await ask(`アカウントの「${name}」を削除しますか？\nスマホ・PCのどちらからも消えます。元に戻せません。`, {ok:'削除する', danger:true})){ openList(); return; }
+        try{ await cloudDel(v.id); toast('削除しました'); }catch(_){ toast('削除できませんでした'); }
+        openList(); }, true],
+    ]));
+  }
 }
 
 /* ========== 開く（この端末・チーム） ========== */
@@ -708,11 +873,19 @@ const fmtDate = ms => { const d=new Date(ms); return `${d.getMonth()+1}/${d.getD
 
 function openList(){
   const body=document.createElement('div');
+  // アカウント（スマホ・PC共通）
+  let cloudBox=null;
+  if (cloudConfigured()){
+    const h0=document.createElement('div'); h0.className='sec'; h0.textContent='アカウントの作戦（スマホ・PC共通）';
+    cloudBox=document.createElement('div');
+    body.append(h0, cloudBox);
+  }
   // チームの作戦
   const h1=document.createElement('div'); h1.className='sec'; h1.textContent='チームの作戦（部員も見られる）';
   const teamBox=document.createElement('div');
   teamBox.innerHTML='<p class="note">読み込み中…</p>';
   body.append(h1, teamBox);
+  if (cloudConfigured()){ h1.style.display='none'; teamBox.style.display='none'; }
   // この端末
   const h2=document.createElement('div'); h2.className='sec'; h2.textContent='この端末に保存した作戦';
   body.appendChild(h2);
@@ -722,6 +895,10 @@ function openList(){
     const sc=(all[nm].data && all[nm].data.scenes) ? all[nm].data.scenes.length : 0;
     body.appendChild(itemRow(nm, `${fmtDate(all[nm].savedAt)} 保存・場面${sc}`, [
       ['開く', ()=>{ try{ loadStrategy(all[nm].data); closeModal(); toast(`「${nm}」を開きました`); }catch(_){ toast('開けませんでした'); } }],
+      ...(cloud.user ? [['☁移す', async ()=>{
+        const r=await moveToCloud([nm]);
+        toast(r.moved ? `「${nm}」をアカウントに移しました` : r.kept ? 'アカウントの方が新しいので移しませんでした' : '移せませんでした');
+        openList(); }]] : []),
       ['削除', async ()=>{
         if (!await ask(`この端末の「${nm}」を削除しますか？\nこの操作は元に戻せません。`, {ok:'削除する', danger:true})){ openList(); return; }
         const a=getSaved(); delete a[nm];
@@ -730,6 +907,7 @@ function openList(){
     ]));
   }
   showModal('作戦を開く', body);
+  if (cloudBox) loadCloudList(cloudBox);
   loadTeamList(teamBox);
 }
 async function loadTeamList(box){
@@ -989,6 +1167,7 @@ function moreMenu(){
         pause(); newStrategy(); layout(); updateUI(); changed(false); resetHistory(); } }],
   ];
   if (!hasClaude()) items.shift();   // claude.ai の外では「チームに公開」は使えない
+  if (cloudConfigured()) items.unshift(['👤 アカウント（ログイン・ログアウト）', ()=>{ closeModal(); acctMenu(); }]);
   for (const [label, fn] of items){ const b=document.createElement('button'); b.textContent=label; b.onclick=fn; body.appendChild(b); }
   showModal('その他', body);
 }
@@ -1012,7 +1191,7 @@ function helpMenu(){
   <p><b>消す</b>：「消す」を選んでコマや矢印をタップします。コマはこの場面から後ろの場面で消えます。</p>
   <p><b>元に戻す・やり直し</b>：「↶ 元に戻す」で1つ前の操作の前に戻り、「↷ やり直し」で戻した操作をもう一度行います（PCでは Ctrl+Z／Ctrl+Y も使えます）。</p>
   <p><b>動いた跡</b>：1つ前の場面から今の場面までに動いた道を点線で表示します。</p>
-  <p><b>保存</b>：上に作戦名を入れて「💾 保存」。保存先はこの端末の中です。「📂 開く」で呼び出せます。</p>
+  <p><b>保存</b>：上に作戦名を入れて「💾 保存」。「📂 開く」で呼び出せます。<b>「👤 ログイン」でGoogleアカウントにログインしておくと、スマホとPCで同じ作戦を見られます。</b>ログインしていないときは、その端末の中だけに保存されます。</p>
   <p><b>チームの作戦</b>：顧問が「☰ その他」→「チームに公開する」を押すと、部員も「📂 開く」の「チームの作戦」から見られます。</p>
   <p><b>ほかに渡す方法</b>：「☰ その他」から、作戦コード（LINEなどで送れる文字）・ファイル・画像・動画をつくれます。</p>
   </div>`);
@@ -1032,6 +1211,7 @@ $('#playBtn').onclick=()=>playing?pause():play();
 $('#nextBtn').onclick=stepNext; $('#prevBtn').onclick=stepPrev;
 $('#firstBtn').onclick=()=>{ if (recording) return; pause(); playT=0; };
 $('#saveBtn').onclick=saveLocal; $('#openBtn').onclick=openList; $('#moreBtn').onclick=moreMenu;
+$('#acctBtn').onclick=acctMenu;
 $('#name').addEventListener('input', e=>{ S.name=e.target.value; changed(false); });
 $('#undoBtn').onclick=undo; $('#redoBtn').onclick=redo;
 document.addEventListener('keydown', e=>{
@@ -1055,6 +1235,7 @@ new ResizeObserver(layout).observe($('#stage'));
   layout(); updateUI(); changed(false); resetHistory();
   requestAnimationFrame(frame);
   setTimeout(()=>{ useCap('downloads'); useCap('db'); }, 0);   // 先に準備しておく
+  initCloud();
 })();
 </script>
 </body>
