@@ -110,6 +110,7 @@ textarea{width:100%;height:80px;background:#0f1d15;color:#eef3ef;border:1px soli
   <button class="tool" data-tool="move"><span class="ic">✋</span>動かす</button>
   <button class="tool" data-tool="pass"><span class="ic">┅➤</span>パス</button>
   <button class="tool" data-tool="run"><span class="ic">━➤</span>ラン</button>
+  <button class="tool" data-tool="select" title="囲んで選ぶと、まとめて動かせます"><span class="ic">⬚</span>まとめて</button>
   <button class="tool" data-tool="erase"><span class="ic">✕</span>消す</button>
   <div class="sep"></div>
   <button class="tool" id="undoBtn" title="元に戻す（Ctrl+Z）"><span class="ic">↶</span>元に戻す</button>
@@ -121,6 +122,7 @@ textarea{width:100%;height:80px;background:#0f1d15;color:#eef3ef;border:1px soli
   <button class="tool" id="formBtn"><span class="ic">▦</span>並び</button>
   <div class="sep"></div>
   <button class="tool" id="trailBtn"><span class="ic">〰</span>動いた跡</button>
+  <button class="tool" id="fadeBtn" title="押すたびに 全員表示 → 相手を薄く → 味方を薄く"><span class="ic">◐</span><span id="fadeLbl">全員表示</span></button>
   <button class="tool" id="clearArrows"><span class="ic">⌫</span>矢印を全部消す</button>
   <button class="tool" id="helpBtn"><span class="ic">？</span>使い方</button>
 </div>
@@ -174,6 +176,10 @@ let speed = 1, tool = 'move', showTrails = true;
 let recording = false, dirty = true;
 let view = {W:1,H:1,dpr:1,s:1,ox:0,oy:0,rot:false,R:COURTS.full};
 let drag = null, drawing = null, lastTap = null;
+let box = null, sel = new Set();          // まとめて選ぶ
+let fade = (()=>{ try{ return localStorage.getItem('soccerBoard.fade')||''; }catch(_){ return ''; } })();  // '', 'b'（相手を薄く）, 'r'（味方を薄く）
+let arrowHintShown = false;
+const durOf = i => (S.scenes[i] && S.scenes[i].d) || SCENE_SEC;   // 場面 i になるまでの秒数（1倍のとき）
 
 /* ========== 作戦データ ========== */
 function newStrategy(){
@@ -209,7 +215,8 @@ function applyFormation(team, form){
   const mine = sc.p.filter(p=>p.t===team).sort((a,b)=>a.n-b.n);
   const others = sc.p.filter(p=>p.t!==team);
   const slots = formationSlots(form, team, S.court);
-  const placed = slots.map((s,j)=>({id: mine[j] ? mine[j].id : S.nextId++, t:team, n:s.n, x:s.x, y:s.y}));
+  const placed = slots.map((s,j)=>({id: mine[j] ? mine[j].id : S.nextId++, t:team, n:s.n, x:s.x, y:s.y,
+    ...(mine[j] && mine[j].nm ? {nm:mine[j].nm} : {})}));
   sc.p = others.concat(placed);
 }
 
@@ -284,6 +291,26 @@ function drawPitch(){
 }
 
 /* ========== 今の表示状態（アニメーションの途中も含む） ========== */
+/* ========== 動いた道すじ ==========
+   コマの w = ドラッグした通りの点（前の場面の位置 → この場面の位置）。
+   前の場面でコマを動かし直しても、始点・終点がずれないように少しずつ補正する。 */
+function cumLen(pts){ const L=[0]; for (let i=1;i<pts.length;i++) L.push(L[i-1]+Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1])); return L; }
+function pathPts(a,q){
+  if (!q.w || q.w.length<2) return [[a.x,a.y],[q.x,q.y]];
+  const w=q.w, n=w.length, L=cumLen(w), T=L[n-1]||1;
+  const sx=a.x-w[0][0], sy=a.y-w[0][1], ex=q.x-w[n-1][0], ey=q.y-w[n-1][1];
+  return w.map((pt,i)=>{ const u=L[i]/T; return [pt[0]+sx*(1-u)+ex*u, pt[1]+sy*(1-u)+ey*u]; });
+}
+// 道すじの e（0〜1）の位置と、そこまでの点
+function alongPath(pts,e){
+  const L=cumLen(pts), T=L[L.length-1];
+  if (T<1e-6) return {pos:pts[pts.length-1], part:[pts[0]]};
+  const d=Math.max(0,Math.min(1,e))*T;
+  let k=1; while (k<pts.length-1 && L[k]<d) k++;
+  const seg=L[k]-L[k-1], f=seg>0?(d-L[k-1])/seg:1;
+  const pos=[pts[k-1][0]+(pts[k][0]-pts[k-1][0])*f, pts[k-1][1]+(pts[k][1]-pts[k-1][1])*f];
+  return {pos, part:pts.slice(0,k).concat([pos])};
+}
 function displayState(){
   const n=nScenes(), t=Math.max(0, Math.min(n-1, playT));
   let i=Math.floor(t+1e-6), f=t-i;
@@ -296,7 +323,7 @@ function displayState(){
   const pieces=[];
   for (const p of A.p){
     const q=mb.get(p.id);
-    if (q) pieces.push({...q, x:p.x+(q.x-p.x)*e, y:p.y+(q.y-p.y)*e, al:1});
+    if (q){ const {pos}=alongPath(pathPts(p,q), e); pieces.push({...q, x:pos[0], y:pos[1], al:1}); }
     else pieces.push({...p, al:1-e});
   }
   for (const q of B.p) if (!ma.has(q.id)) pieces.push({...q, al:e});
@@ -311,12 +338,16 @@ function drawTrails(ds){
   if (from<0) return;
   const m=new Map(S.scenes[from].p.map(p=>[p.id,p]));
   ctx.save(); ctx.lineWidth=2; ctx.setLineDash([5,5]); ctx.lineCap='round';
+  const mt=new Map(S.scenes[from+1] ? S.scenes[from+1].p.map(p=>[p.id,p]) : []);
   for (const p of ds.pieces){
-    const q=m.get(p.id);
-    if (!q || (Math.abs(q.x-p.x)<0.05 && Math.abs(q.y-p.y)<0.05)) continue;
-    ctx.globalAlpha=0.85*p.al; ctx.strokeStyle=TRAIL[p.t];
-    const [x1,y1]=toScreen(q.x,q.y), [x2,y2]=toScreen(p.x,p.y);
-    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+    const q=m.get(p.id), t=mt.get(p.id);
+    if (!q || !t || (Math.abs(q.x-p.x)<0.05 && Math.abs(q.y-p.y)<0.05)) continue;
+    let pts=pathPts(q,t);
+    if (ds.f>0) pts=alongPath(pts, ds.f).part;
+    ctx.globalAlpha=0.85*p.al*(fade && p.t===fade ? 0.3 : 1); ctx.strokeStyle=TRAIL[p.t];
+    ctx.beginPath();
+    pts.forEach((pt,i)=>{ const [x,y]=toScreen(pt[0],pt[1]); i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -355,6 +386,7 @@ function drawArrow(a, al, pr){
 }
 function drawPiece(p, pr){
   const [x,y]=toScreen(p.x,p.y);
+  if (p.nm) pr*=1.22;   // 名前入りのコマは少し大きく
   ctx.save(); ctx.globalAlpha=p.al;
   if (p.t==='ball'){
     const r=pr*0.62;
@@ -369,11 +401,24 @@ function drawPiece(p, pr){
     ctx.beginPath(); ctx.arc(x,y,pr,0,Math.PI*2); ctx.fillStyle=COLORS[p.t]; ctx.fill();
     ctx.lineWidth=Math.max(2, pr*0.13); ctx.strokeStyle='#fff'; ctx.stroke();
     ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.textBaseline='middle';
-    ctx.font=`700 ${Math.round(pr*(p.n>=10?0.92:1.08))}px system-ui,-apple-system,sans-serif`;
-    ctx.fillText(String(p.n), x, y+pr*0.06);
+    const FONT='system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif';
+    if (p.nm){
+      // 背番号（上）と名前（下）を駒の内側に
+      ctx.font=`700 ${Math.round(pr*0.74)}px ${FONT}`;
+      ctx.fillText(String(p.n), x, y-pr*0.34);
+      let fs=pr*0.64; ctx.font=`700 ${fs}px ${FONT}`;
+      const maxW=pr*1.7;
+      while (fs>6 && ctx.measureText(p.nm).width>maxW){ fs-=0.5; ctx.font=`700 ${fs}px ${FONT}`; }
+      ctx.fillText(p.nm, x, y+pr*0.36);
+    } else {
+      ctx.font=`700 ${Math.round(pr*(p.n>=10?0.92:1.08))}px ${FONT}`;
+      ctx.fillText(String(p.n), x, y+pr*0.06);
+    }
   }
-  if (drag && drag.id===p.id){
-    ctx.beginPath(); ctx.arc(x,y,pr+5,0,Math.PI*2); ctx.strokeStyle='#f0c419'; ctx.lineWidth=3; ctx.stroke();
+  if (drag && drag.members && drag.members.some(m=>m.id===p.id)){
+    ctx.beginPath(); ctx.arc(x,y,(p.t==='ball'?pr*0.62:pr)+5,0,Math.PI*2); ctx.strokeStyle='#f0c419'; ctx.lineWidth=3; ctx.stroke();
+  } else if (tool==='select' && sel.has(p.id)){
+    ctx.beginPath(); ctx.arc(x,y,(p.t==='ball'?pr*0.62:pr)+5,0,Math.PI*2); ctx.setLineDash([5,3]); ctx.strokeStyle='#78dcff'; ctx.lineWidth=3; ctx.stroke();
   }
   ctx.restore();
 }
@@ -404,7 +449,12 @@ function render(){
   drawTrails(ds);
   for (const {a,al} of ds.arrows) drawArrow(a, al, pr);
   if (drawing) drawArrow({k:drawing.k, pts:drawing.pts}, 0.9, pr);
-  ds.pieces.sort((a,b)=>ORDER[a.t]-ORDER[b.t]).forEach(p=>drawPiece(p,pr));
+  ds.pieces.sort((a,b)=>ORDER[a.t]-ORDER[b.t]).forEach(p=>drawPiece(fade && p.t===fade ? {...p, al:p.al*0.28} : p, pr));
+  if (box){
+    const x=Math.min(box.a[0],box.b[0]), y=Math.min(box.a[1],box.b[1]), w=Math.abs(box.a[0]-box.b[0]), h=Math.abs(box.a[1]-box.b[1]);
+    ctx.save(); ctx.fillStyle='rgba(120,220,255,.12)'; ctx.fillRect(x,y,w,h);
+    ctx.setLineDash([6,4]); ctx.strokeStyle='#78dcff'; ctx.lineWidth=2; ctx.strokeRect(x,y,w,h); ctx.restore();
+  }
   drawLabels(ds);
 }
 
@@ -414,7 +464,7 @@ function frame(ts){
   if (playing){
     if (lastTs==null) lastTs=ts;
     const dt=Math.min(0.1,(ts-lastTs)/1000); lastTs=ts;
-    playT += dt*speed/SCENE_SEC;
+    playT += dt*speed/durOf(Math.min(nScenes()-1, Math.floor(playT+1e-6)+1));
     const end = stopAt!=null ? stopAt : nScenes()-1;
     if (playT>=end){ playT=end; playing=false; stopAt=null; lastTs=null; }
     dirty=true;
@@ -439,8 +489,12 @@ function updateSceneUI(){
     add.onclick=addScene; box.appendChild(add);
     const del=document.createElement('button'); del.textContent='🗑 この場面を消す';
     del.onclick=deleteScene; box.appendChild(del);
+    const dur=document.createElement('button'); dur.id='durBtn'; dur.title='この場面になるまでの時間';
+    dur.onclick=durationMenu; box.appendChild(dur);
   }
   [...box.children].forEach((b,i)=>b.classList.toggle('on', i<n && i===idx));
+  const db=$('#durBtn');
+  if (db){ db.disabled = idx<1; db.textContent = idx<1 ? '⏱ 秒数' : `⏱ ${durOf(idx)}秒`; }
   if (idx!==shownIdx && box.children[idx]) box.children[idx].scrollIntoView({block:'nearest', inline:'nearest'});
   $('#playBtn').textContent = playing ? '⏸' : '▶';
   shownIdx=idx; shownN=n; shownPlaying=playing;
@@ -450,6 +504,8 @@ function updateUI(){
   document.querySelectorAll('[data-court]').forEach(b=>b.classList.toggle('on', b.dataset.court===S.court));
   document.querySelectorAll('[data-speed]').forEach(b=>b.classList.toggle('on', +b.dataset.speed===speed));
   $('#trailBtn').classList.toggle('on', showTrails);
+  $('#fadeBtn').classList.toggle('on', !!fade);
+  $('#fadeLbl').textContent = fade==='b' ? '相手を薄く' : fade==='r' ? '味方を薄く' : '全員表示';
   if (document.activeElement!==$('#name')) $('#name').value=S.name;
   shownN=-1; dirty=true;
 }
@@ -478,9 +534,25 @@ function snapToScene(){ if (playing) pause(); playT=curIdx(); }
 function addScene(){
   snapToScene();
   const i=curIdx(), sc=S.scenes[i];
-  S.scenes.splice(i+1, 0, {p:sc.p.map(p=>({...p})), a:[]});
+  S.scenes.splice(i+1, 0, {p:sc.p.map(({w,...p})=>({...p})), a:[]});
+  let moved=0; for (const a of sc.a) if (applyArrow(i,a)) moved++;
   playT=i+1; changed();
-  toast(`場面${i+2}をつくりました。コマを動かしてください`);
+  toast(moved ? `場面${i+2}をつくりました。矢印の通りにボール・コマを動かしてあります` : `場面${i+2}をつくりました。コマを動かしてください`);
+}
+function durationMenu(){
+  snapToScene();
+  const i=curIdx(); if (i<1) return;
+  const body=document.createElement('div');
+  body.innerHTML=`<p class="note">場面${i}から場面${i+1}に動くのにかかる時間（1×のとき）を選んでください。ロングパスやゆっくり見せたい場面は長めにします。</p>`;
+  const row=document.createElement('div'); row.className='row';
+  for (const v of [0.8,1.2,1.6,2.4,3.2,4.8]){
+    const b=document.createElement('button'); b.textContent=v+'秒'+(v===SCENE_SEC?'（ふつう）':'');
+    if (durOf(i)===v) b.classList.add('on');
+    b.onclick=()=>{ if (v===SCENE_SEC) delete S.scenes[i].d; else S.scenes[i].d=v; closeModal(); shownN=-1; changed(); toast(`場面${i+1}：${v}秒にしました`); };
+    row.appendChild(b);
+  }
+  body.appendChild(row);
+  showModal('⏱ この場面の秒数', body);
 }
 async function deleteScene(){
   snapToScene();
@@ -504,17 +576,32 @@ function addPiece(t){
   changed();
 }
 function removePiece(id){
+  sel.delete(id);
   for (let k=curIdx();k<nScenes();k++) S.scenes[k].p=S.scenes[k].p.filter(p=>p.id!==id);
   changed();
 }
-async function editNumber(p){
+function editNumber(p){
   if (p.t==='ball') return;
-  const v=await ask('背番号を入れてください（0〜99）', {input:String(p.n), numeric:true, ok:'決定'});
-  if (v==null) return;
-  const n=parseInt(String(v).replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)),10);
-  if (isNaN(n) || n<0 || n>99){ toast('0〜99の数字を入れてください'); return; }
-  S.scenes.forEach(sc=>sc.p.forEach(q=>{ if (q.id===p.id) q.n=n; }));
-  changed();
+  const body=document.createElement('div');
+  body.innerHTML=`<p class="note">背番号（0〜99）</p>
+    <input class="inp" id="epN" type="text" inputmode="numeric" maxlength="3">
+    <p class="note">名前・ポジション（6文字まで。駒の中に出ます。空でもOK）</p>
+    <input class="inp" id="epM" type="text" maxlength="6" placeholder="例：田中、CB">
+    <div class="row" style="justify-content:flex-end"><button id="epC">やめる</button>
+    <button id="epO" style="background:#2e7d43;min-width:90px">決定</button></div>`;
+  showModal('コマの設定', body);
+  const nI=$('#epN'), mI=$('#epM');
+  nI.value=String(p.n); mI.value=p.nm||'';
+  const ok=()=>{
+    const n=parseInt(nI.value.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)),10);
+    if (isNaN(n) || n<0 || n>99){ toast('背番号は0〜99の数字を入れてください'); return; }
+    const nm=mI.value.trim().slice(0,6);
+    S.scenes.forEach(sc=>sc.p.forEach(q=>{ if (q.id===p.id){ q.n=n; if (nm) q.nm=nm; else delete q.nm; } }));
+    closeModal(); changed();
+  };
+  $('#epC').onclick=closeModal; $('#epO').onclick=ok;
+  [nI,mI].forEach(el=>el.addEventListener('keydown', e=>{ if (e.key==='Enter'){ e.preventDefault(); ok(); } }));
+  setTimeout(()=>{ mI.focus(); }, 30);
 }
 
 /* ========== 指・マウスの操作 ========== */
@@ -544,14 +631,18 @@ function segDist(px,py,a,b){
   return Math.hypot(px-(a[0]+t*dx), py-(a[1]+t*dy));
 }
 canvas.addEventListener('pointerdown', e=>{
-  if (recording || drag || drawing) return;
+  if (recording || drag || drawing || box) return;
   e.preventDefault();
   snapToScene();
   try { canvas.setPointerCapture(e.pointerId); } catch(_){}
   const [sx,sy]=evPos(e);
   if (tool==='move'){
     const p=hitPiece(sx,sy);
-    if (p){ const [fx,fy]=toField(sx,sy); drag={id:p.id, pid:e.pointerId, start:[sx,sy], moved:false, off:[p.x-fx,p.y-fy]}; }
+    if (p) startDrag(p, e, sx, sy, []);
+  } else if (tool==='select'){
+    const p=hitPiece(sx,sy);
+    if (p){ if (!sel.has(p.id)) sel=new Set([p.id]); startDrag(p, e, sx, sy, [...sel]); }
+    else { sel=new Set(); box={pid:e.pointerId, a:[sx,sy], b:[sx,sy]}; }
   } else if (tool==='pass' || tool==='run'){
     drawing={k:tool, pid:e.pointerId, pts:[toField(sx,sy)], last:[sx,sy], len:0};
   } else if (tool==='erase'){
@@ -567,9 +658,17 @@ canvas.addEventListener('pointermove', e=>{
   if (drag && e.pointerId===drag.pid){
     if (!drag.moved && Math.hypot(sx-drag.start[0], sy-drag.start[1])>5) drag.moved=true;
     if (drag.moved){
-      const p=curScene().p.find(q=>q.id===drag.id);
-      if (p){ const [fx,fy]=toField(sx,sy); [p.x,p.y]=clampField(fx+drag.off[0], fy+drag.off[1]); dirty=true; }
+      const sc=curScene();
+      const ms=drag.members.map(m=>({m, q:sc.p.find(q=>q.id===m.id)})).filter(o=>o.q);
+      if (ms.length){
+        if (!drag.rec){ drag.rec=true; ms.forEach(o=>startPath(o.q)); }
+        const [fx,fy]=toField(sx,sy), [mx,my]=clampField(fx+drag.off[0], fy+drag.off[1]);
+        for (const {m,q} of ms){ [q.x,q.y]=clampField(mx+m.dx, my+m.dy); addPathPt(q, 0.6); }
+        dirty=true;
+      }
     }
+  } else if (box && e.pointerId===box.pid){
+    box.b=[sx,sy]; dirty=true;
   } else if (drawing && e.pointerId===drawing.pid){
     const d=Math.hypot(sx-drawing.last[0], sy-drawing.last[1]);
     if (d>=6){ drawing.pts.push(toField(sx,sy)); drawing.last=[sx,sy]; drawing.len+=d; dirty=true; }
@@ -578,7 +677,11 @@ canvas.addEventListener('pointermove', e=>{
 function pointerEnd(e){
   if (drag && e.pointerId===drag.pid){
     const d=drag; drag=null;
-    if (d.moved) changed();
+    if (d.moved){
+      const sc=curScene();
+      d.members.forEach(m=>{ const q=sc.p.find(x=>x.id===m.id); if (q) finishPath(q); });
+      changed();
+    }
     else {
       const now=performance.now();
       if (lastTap && lastTap.id===d.id && now-lastTap.t<450){
@@ -593,15 +696,96 @@ function pointerEnd(e){
     if (e.type==='pointerup' && d.len>=20){
       const [sx,sy]=evPos(e); const last=toField(sx,sy);
       d.pts.push(last);
-      curScene().a.push({k:d.k, pts:d.pts.map(q=>[round1(q[0]),round1(q[1])])});
+      const arrow={k:d.k, pts:d.pts.map(q=>[round1(q[0]),round1(q[1])])};
+      curScene().a.push(arrow);
+      const i=curIdx();
+      if (S.scenes[i+1]){ if (applyArrow(i, arrow)) toast(`場面${i+2}で、矢印の通りに${d.k==='pass'?'ボール':'コマ'}が動くようにしました`); }
+      else if (!arrowHintShown && arrowTarget(curScene(), arrow)){ arrowHintShown=true; toast('「＋次の場面」を押すと、矢印の通りに動きます'); }
       changed();
     }
     dirty=true;
   }
 }
-canvas.addEventListener('pointerup', pointerEnd);
-canvas.addEventListener('pointercancel', pointerEnd);
+function boxEnd(e){
+  if (!box || e.pointerId!==box.pid) return false;
+  const b=box; box=null; dirty=true;
+  const x0=Math.min(b.a[0],b.b[0]), x1=Math.max(b.a[0],b.b[0]), y0=Math.min(b.a[1],b.b[1]), y1=Math.max(b.a[1],b.b[1]);
+  if (x1-x0<8 && y1-y0<8){ sel=new Set(); return true; }
+  sel=new Set(curScene().p.filter(p=>{ const [x,y]=toScreen(p.x,p.y); return x>=x0&&x<=x1&&y>=y0&&y<=y1; }).map(p=>p.id));
+  toast(sel.size ? `${sel.size}こ選びました。どれか1つをドラッグすると、まとめて動きます` : '囲んだ中にコマがありません');
+  return true;
+}
+canvas.addEventListener('pointerup', e=>{ if (!boxEnd(e)) pointerEnd(e); });
+canvas.addEventListener('pointercancel', e=>{ if (!boxEnd(e)) pointerEnd(e); });
+// ボールに重なっている選手のボールは、いっしょに動く（ドリブル）
+function carryOf(p){
+  if (p.t==='ball') return null;
+  const b=curScene().p.find(q=>q.t==='ball'); if (!b) return null;
+  const pr=pieceR(), lim=(pr+pr*0.62)/view.s;
+  return Math.hypot(b.x-p.x, b.y-p.y)<=lim ? b : null;
+}
+function startDrag(p, e, sx, sy, ids){
+  const [fx,fy]=toField(sx,sy), sc=curScene();
+  const set=new Set(ids); set.add(p.id);
+  const b=carryOf(p); if (b) set.add(b.id);
+  const members=[...set].map(id=>sc.p.find(q=>q.id===id)).filter(Boolean).map(q=>({id:q.id, dx:q.x-p.x, dy:q.y-p.y}));
+  drag={id:p.id, pid:e.pointerId, start:[sx,sy], moved:false, off:[p.x-fx,p.y-fy], members};
+}
+// 矢印の始まりにいるもの（パス→ボール、ラン→選手）
+function arrowTarget(sc, a){
+  const [sx,sy]=a.pts[0]; let best=null, bd=4;
+  for (const p of sc.p){
+    if ((a.k==='pass')!==(p.t==='ball')) continue;
+    const d=Math.hypot(p.x-sx, p.y-sy); if (d<bd){ best=p; bd=d; }
+  }
+  return best;
+}
+// 場面 i の矢印の通りに、場面 i+1 のボール・コマを動かす
+function applyArrow(i, a){
+  const A=S.scenes[i], B=S.scenes[i+1]; if (!B) return false;
+  const t=arrowTarget(A, a); if (!t) return false;
+  const q=B.p.find(x=>x.id===t.id); if (!q) return false;
+  const end=a.pts[a.pts.length-1], [ex,ey]=clampField(end[0], end[1]);
+  const w=[[t.x,t.y], ...a.pts.slice(1,-1).map(pt=>[pt[0],pt[1]]), [ex,ey]].map(pt=>[round1(pt[0]),round1(pt[1])]);
+  q.x=ex; q.y=ey; if (w.length>=3) q.w=w; else delete q.w;
+  if (a.k==='run'){   // ボールを持っている選手のランはドリブル（パスの矢印がなければ）
+    const b=A.p.find(x=>x.t==='ball');
+    if (b && Math.hypot(b.x-t.x, b.y-t.y)<=3 && !A.a.some(o=>o.k==='pass' && arrowTarget(A,o)===b)){
+      const bq=B.p.find(x=>x.id===b.id);
+      if (bq){
+        const dx=b.x-t.x, dy=b.y-t.y;
+        [bq.x,bq.y]=clampField(ex+dx, ey+dy);
+        if (w.length>=3) bq.w=w.map(pt=>[round1(pt[0]+dx),round1(pt[1]+dy)]); else delete bq.w;
+      }
+    }
+  }
+  return true;
+}
 const round1=v=>Math.round(v*10)/10;
+// 前の場面にもいるコマだけ、道すじを記録する（場面1は記録しない）
+function startPath(p){
+  const i=curIdx();
+  if (i<1 || !S.scenes[i-1].p.some(q=>q.id===p.id)){ delete p.w; return; }
+  if (!Array.isArray(p.w) || p.w.length<1) p.w=[[p.x,p.y]];
+  else addPathPt(p, 0.05);
+}
+function addPathPt(p, minD){
+  if (!p.w) return;
+  const l=p.w[p.w.length-1];
+  if (Math.hypot(p.x-l[0], p.y-l[1])>=minD) p.w.push([p.x,p.y]);
+}
+function finishPath(p){
+  if (!p.w) return;
+  addPathPt(p, 0.05);
+  let w=p.w;
+  // ほぼまっすぐなら道すじは持たない（今までどおりの直線）
+  const a=w[0], b=w[w.length-1];
+  const straight = w.every(pt=>segDist(pt[0],pt[1],a,b)<0.6);
+  if (w.length<3 || straight){ delete p.w; return; }
+  // 点が多すぎるときは間引く
+  if (w.length>80){ const st=(w.length-1)/79; const o=[]; for (let k=0;k<80;k++) o.push(w[Math.round(k*st)]); w=o; }
+  p.w=w.map(q=>[round1(q[0]),round1(q[1])]);
+}
 
 /* ========== 自動の一時保存 ========== */
 /* ========== 元に戻す・やり直し ========== */
@@ -656,9 +840,12 @@ function normalize(o){
     court:COURTS[o.court]?o.court:'full',
     scenes:o.scenes.map(sc=>({
       p:(Array.isArray(sc.p)?sc.p:[]).map(p=>({id:num(p.id), t:['r','b','ball'].includes(p.t)?p.t:'r',
-        n:Math.max(0,Math.min(99,Math.round(num(p.n)))), x:num(p.x), y:num(p.y)})),
+        n:Math.max(0,Math.min(99,Math.round(num(p.n)))), x:num(p.x), y:num(p.y),
+        ...(Array.isArray(p.w) && p.w.length>=2 ? {w:p.w.slice(0,200).map(q=>[num(q[0]),num(q[1])])} : {}),
+        ...(p.nm && p.t!=='ball' ? {nm:String(p.nm).slice(0,6)} : {})})),
       a:(Array.isArray(sc.a)?sc.a:[]).map(a=>({k:a.k==='run'?'run':'pass',
         pts:(Array.isArray(a.pts)?a.pts:[]).map(q=>[num(q[0]),num(q[1])])})).filter(a=>a.pts.length>=2),
+      ...(num(sc.d)>0 ? {d:Math.max(0.3, Math.min(10, num(sc.d)))} : {}),
     })),
   };
   let mx=0; out.scenes.forEach(sc=>sc.p.forEach(p=>{ if (p.id>mx) mx=p.id; }));
@@ -1004,13 +1191,19 @@ function unb64url(str){
 }
 function compact(){
   return {n:S.name, c:S.court, s:S.scenes.map(sc=>({
-    p:sc.p.map(p=>[p.id,p.t,p.n,round1(p.x),round1(p.y)]),
+    p:sc.p.map(p=>{ const r=[p.id,p.t,p.n,round1(p.x),round1(p.y)];
+      if (p.w || p.nm) r.push(p.w ? p.w.flatMap(q=>[round1(q[0]),round1(q[1])]) : 0);
+      if (p.nm) r.push(p.nm);
+      return r; }),
     a:sc.a.map(a=>[a.k==='pass'?0:1, a.pts.flatMap(q=>[round1(q[0]),round1(q[1])])]),
+    ...(sc.d ? {d:sc.d} : {}),
   }))};
 }
 function expand(c){
   return {name:c.n, court:c.c, scenes:c.s.map(sc=>({
-    p:sc.p.map(q=>({id:q[0],t:q[1],n:q[2],x:q[3],y:q[4]})),
+    p:sc.p.map(q=>{ const o={id:q[0],t:q[1],n:q[2],x:q[3],y:q[4]}; if (Array.isArray(q[5])){ o.w=[]; for (let i=0;i+1<q[5].length;i+=2) o.w.push([q[5][i],q[5][i+1]]); }
+      if (typeof q[6]==='string' && q[6]) o.nm=q[6]; return o; }),
+    d:sc.d,
     a:sc.a.map(q=>{ const pts=[]; for (let i=0;i<q[1].length;i+=2) pts.push([q[1][i],q[1][i+1]]); return {k:q[0]?'run':'pass', pts}; }),
   }))};
 }
@@ -1184,10 +1377,12 @@ function formationMenu(){
 }
 function helpMenu(){
   showModal('使い方', `<div class="help">
-  <p><b>① 並べる</b>：「動かす」を選んで、コマやボールを指でつまんで動かします。コマを<b>2回続けてタップ</b>すると背番号を変えられます。</p>
-  <p><b>② 矢印</b>：「パス」（黄色の点線）か「ラン」（白い線）を選び、コートの上を指でなぞります。</p>
+  <p><b>① 並べる</b>：「動かす」を選んで、コマやボールを指でつまんで動かします。コマを<b>2回続けてタップ</b>すると背番号と名前（ポジションでもOK）を入れられます。名前は駒の中に出ます。ボールに重なっている選手を動かすと、ボールもいっしょに動きます（ドリブル）。</p>
+  <p><b>まとめて動かす</b>：「⬚ まとめて」を選び、何もないところを指でなぞって囲むと選べます。選んだコマのどれか1つをドラッグすると全部いっしょに動きます（ラインの上げ下げなど）。</p>
+  <p><b>② 矢印</b>：「パス」（黄色の点線）か「ラン」（白い線）を選び、コートの上を指でなぞります。ボールから描いたパス、選手から描いたランは、次の場面でその線の通りに動きます。</p>
   <p><b>③ 場面をつくる</b>：下の「＋次の場面」を押すと、今の配置をまねた次の場面ができます。そこでコマを動かします。</p>
-  <p><b>④ 再生</b>：▶ で場面1から順に動きます。▶| で1場面だけ進み、◀ で1つ戻ります。0.5× / 1× / 2× で速さを変えられます。</p>
+  <p><b>④ 再生</b>：▶ で場面1から順に動きます。▶| で1場面だけ進み、◀ で1つ戻ります。0.5× / 1× / 2× で速さを変えられます。場面ごとの時間は、下の「⏱ 秒数」で変えられます。コマはドラッグした道すじの通りに動きます。</p>
+  <p><b>◐ 薄く</b>：押すたびに「相手を薄く」「味方を薄く」「全員表示」が切り替わります。</p>
   <p><b>消す</b>：「消す」を選んでコマや矢印をタップします。コマはこの場面から後ろの場面で消えます。</p>
   <p><b>元に戻す・やり直し</b>：「↶ 元に戻す」で1つ前の操作の前に戻り、「↷ やり直し」で戻した操作をもう一度行います（PCでは Ctrl+Z／Ctrl+Y も使えます）。</p>
   <p><b>動いた跡</b>：1つ前の場面から今の場面までに動いた道を点線で表示します。</p>
@@ -1204,6 +1399,7 @@ document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>{ speed=+b.da
 $('#addR').onclick=()=>addPiece('r'); $('#addB').onclick=()=>addPiece('b'); $('#addBall').onclick=()=>addPiece('ball');
 $('#formBtn').onclick=formationMenu;
 $('#trailBtn').onclick=()=>{ showTrails=!showTrails; updateUI(); };
+$('#fadeBtn').onclick=()=>{ fade = fade==='' ? 'b' : fade==='b' ? 'r' : ''; try{ localStorage.setItem('soccerBoard.fade', fade); }catch(_){} updateUI(); };
 $('#clearArrows').onclick=()=>{ snapToScene(); const sc=curScene(); if (!sc.a.length){ toast('この場面に矢印はありません'); return; }
   ask('この場面の矢印を全部消しますか？', {ok:'消す', danger:true}).then(y=>{ if (y){ sc.a=[]; changed(); } }); };
 $('#helpBtn').onclick=helpMenu;
@@ -1224,7 +1420,7 @@ document.addEventListener('keydown', e=>{
   if (e.key===' '){ e.preventDefault(); playing?pause():play(); }
   else if (e.key==='ArrowRight') stepNext();
   else if (e.key==='ArrowLeft') stepPrev();
-  else if (e.key==='Escape') closeModal();
+  else if (e.key==='Escape'){ closeModal(); if (sel.size){ sel=new Set(); dirty=true; } }
 });
 new ResizeObserver(layout).observe($('#stage'));
 
