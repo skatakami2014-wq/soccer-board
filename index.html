@@ -110,6 +110,7 @@ textarea{width:100%;height:80px;background:#0f1d15;color:#eef3ef;border:1px soli
   <button class="tool" data-tool="move"><span class="ic">✋</span>動かす</button>
   <button class="tool" data-tool="pass"><span class="ic">┅➤</span>パス</button>
   <button class="tool" data-tool="run"><span class="ic">━➤</span>ラン</button>
+  <button class="tool" data-tool="screen" title="スクリーン（壁になって相手の動きをふさぐ）"><span class="ic" style="color:#ff9f1a">━┫</span>スクリーン</button>
   <button class="tool" data-tool="select" title="囲んで選ぶと、まとめて動かせます"><span class="ic">⬚</span>まとめて</button>
   <button class="tool" data-tool="erase"><span class="ic">✕</span>消す</button>
   <div class="sep"></div>
@@ -120,6 +121,7 @@ textarea{width:100%;height:80px;background:#0f1d15;color:#eef3ef;border:1px soli
   <button class="tool" id="addB"><span class="ic"><span class="dot" style="background:#1e66d0"></span></span>＋相手</button>
   <button class="tool" id="addBall"><span class="ic">⚽</span>＋ボール</button>
   <button class="tool" id="formBtn"><span class="ic">▦</span>並び</button>
+  <button class="tool" id="setBtn"><span class="ic">⚑</span>セットプレー</button>
   <div class="sep"></div>
   <button class="tool" id="trailBtn"><span class="ic">〰</span>動いた跡</button>
   <button class="tool" id="fadeBtn" title="押すたびに 全員表示 → 相手を薄く → 味方を薄く"><span class="ic">◐</span><span id="fadeLbl">全員表示</span></button>
@@ -354,14 +356,14 @@ function drawTrails(ds){
 function drawArrow(a, al, pr){
   const pts=a.pts.map(q=>toScreen(q[0],q[1]));
   if (pts.length<2 || al<=0.01) return;
-  const col=a.k==='pass' ? '#ffe14d' : '#ffffff';
+  const col=a.k==='pass' ? '#ffe14d' : a.k==='screen' ? '#ff9f1a' : '#ffffff';
   const lw=Math.max(2.5, pr*0.2), head=Math.max(11, pr*0.9);
   const end=pts[pts.length-1];
   let j=pts.length-2;
   while (j>0 && Math.hypot(end[0]-pts[j][0], end[1]-pts[j][1])<head) j--;
   const from=pts[j], ang=Math.atan2(end[1]-from[1], end[0]-from[0]);
   const ux=Math.cos(ang), uy=Math.sin(ang);
-  const base=[end[0]-ux*head*0.7, end[1]-uy*head*0.7];
+  const base= a.k==='screen' ? end : [end[0]-ux*head*0.7, end[1]-uy*head*0.7];
   const path=()=>{
     ctx.beginPath(); ctx.moveTo(pts[0][0],pts[0][1]);
     for (let i=1;i<pts.length-1;i++){
@@ -381,7 +383,15 @@ function drawArrow(a, al, pr){
   ctx.strokeStyle='rgba(0,0,0,.35)'; ctx.lineWidth=lw+3; path(); ctx.stroke();
   ctx.strokeStyle=col; ctx.lineWidth=lw; path(); ctx.stroke();
   ctx.setLineDash([]);
-  tri(); ctx.fillStyle=col; ctx.fill(); ctx.strokeStyle='rgba(0,0,0,.35)'; ctx.lineWidth=1.5; ctx.stroke();
+  if (a.k==='screen'){
+    // 先に「┫」の棒：ここに立って相手の動きをふさぐ
+    const bl=head*0.85, bar=()=>{ ctx.beginPath(); ctx.moveTo(end[0]-uy*bl, end[1]+ux*bl); ctx.lineTo(end[0]+uy*bl, end[1]-ux*bl); };
+    ctx.lineCap='butt';
+    ctx.strokeStyle='rgba(0,0,0,.35)'; ctx.lineWidth=lw*2.2+3; bar(); ctx.stroke();
+    ctx.strokeStyle=col; ctx.lineWidth=lw*2.2; bar(); ctx.stroke();
+  } else {
+    tri(); ctx.fillStyle=col; ctx.fill(); ctx.strokeStyle='rgba(0,0,0,.35)'; ctx.lineWidth=1.5; ctx.stroke();
+  }
   ctx.restore();
 }
 function drawPiece(p, pr){
@@ -643,7 +653,7 @@ canvas.addEventListener('pointerdown', e=>{
     const p=hitPiece(sx,sy);
     if (p){ if (!sel.has(p.id)) sel=new Set([p.id]); startDrag(p, e, sx, sy, [...sel]); }
     else { sel=new Set(); box={pid:e.pointerId, a:[sx,sy], b:[sx,sy]}; }
-  } else if (tool==='pass' || tool==='run'){
+  } else if (tool==='pass' || tool==='run' || tool==='screen'){
     drawing={k:tool, pid:e.pointerId, pts:[toField(sx,sy)], last:[sx,sy], len:0};
   } else if (tool==='erase'){
     const p=hitPiece(sx,sy);
@@ -699,7 +709,7 @@ function pointerEnd(e){
       const arrow={k:d.k, pts:d.pts.map(q=>[round1(q[0]),round1(q[1])])};
       curScene().a.push(arrow);
       const i=curIdx();
-      if (S.scenes[i+1]){ if (applyArrow(i, arrow)) toast(`場面${i+2}で、矢印の通りに${d.k==='pass'?'ボール':'コマ'}が動くようにしました`); }
+      if (S.scenes[i+1]){ if (applyArrow(i, arrow)) toast(`場面${i+2}で、${d.k==='screen'?'スクリーンの位置まで':'矢印の通りに'}${d.k==='pass'?'ボール':'コマ'}が動くようにしました`); }
       else if (!arrowHintShown && arrowTarget(curScene(), arrow)){ arrowHintShown=true; toast('「＋次の場面」を押すと、矢印の通りに動きます'); }
       changed();
     }
@@ -843,7 +853,7 @@ function normalize(o){
         n:Math.max(0,Math.min(99,Math.round(num(p.n)))), x:num(p.x), y:num(p.y),
         ...(Array.isArray(p.w) && p.w.length>=2 ? {w:p.w.slice(0,200).map(q=>[num(q[0]),num(q[1])])} : {}),
         ...(p.nm && p.t!=='ball' ? {nm:String(p.nm).slice(0,6)} : {})})),
-      a:(Array.isArray(sc.a)?sc.a:[]).map(a=>({k:a.k==='run'?'run':'pass',
+      a:(Array.isArray(sc.a)?sc.a:[]).map(a=>({k:(a.k==='run'||a.k==='screen')?a.k:'pass',
         pts:(Array.isArray(a.pts)?a.pts:[]).map(q=>[num(q[0]),num(q[1])])})).filter(a=>a.pts.length>=2),
       ...(num(sc.d)>0 ? {d:Math.max(0.3, Math.min(10, num(sc.d)))} : {}),
     })),
@@ -1195,7 +1205,7 @@ function compact(){
       if (p.w || p.nm) r.push(p.w ? p.w.flatMap(q=>[round1(q[0]),round1(q[1])]) : 0);
       if (p.nm) r.push(p.nm);
       return r; }),
-    a:sc.a.map(a=>[a.k==='pass'?0:1, a.pts.flatMap(q=>[round1(q[0]),round1(q[1])])]),
+    a:sc.a.map(a=>[a.k==='pass'?0:a.k==='screen'?2:1, a.pts.flatMap(q=>[round1(q[0]),round1(q[1])])]),
     ...(sc.d ? {d:sc.d} : {}),
   }))};
 }
@@ -1204,7 +1214,7 @@ function expand(c){
     p:sc.p.map(q=>{ const o={id:q[0],t:q[1],n:q[2],x:q[3],y:q[4]}; if (Array.isArray(q[5])){ o.w=[]; for (let i=0;i+1<q[5].length;i+=2) o.w.push([q[5][i],q[5][i+1]]); }
       if (typeof q[6]==='string' && q[6]) o.nm=q[6]; return o; }),
     d:sc.d,
-    a:sc.a.map(q=>{ const pts=[]; for (let i=0;i<q[1].length;i+=2) pts.push([q[1][i],q[1][i+1]]); return {k:q[0]?'run':'pass', pts}; }),
+    a:sc.a.map(q=>{ const pts=[]; for (let i=0;i<q[1].length;i+=2) pts.push([q[1][i],q[1][i+1]]); return {k:q[0]===2?'screen':q[0]?'run':'pass', pts}; }),
   }))};
 }
 async function encodeShare(){
@@ -1364,6 +1374,80 @@ function moreMenu(){
   for (const [label, fn] of items){ const b=document.createElement('button'); b.textContent=label; b.onclick=fn; body.appendChild(b); }
   showModal('その他', body);
 }
+/* ========== セットプレー ==========
+   座標は「味方（赤）が上のゴールを攻める」向き。[0] はGK。
+   守備（相手のセットプレー）は180度回して、赤と青を入れかえる。 */
+const SETPIECES = {
+  ckL: {label:'CK（左から）', ball:[0.6,0.6],
+    r:[[34,100],[-1,-1],[26.5,7.6],[30.9,8],[33.7,10.5],[39.1,7.9],[43.9,12.9],[34.5,19.7],[6.8,7.2],[22,38],[46,38]],
+    b:[[34,1.2],[30.5,1.5],[28,4.4],[33.1,5.3],[38.1,4.5],[30.4,11.6],[35.9,13.2],[41.4,10.5],[32.5,16.8],[9.2,4.8],[34,32]]},
+  ckR: {label:'CK（右から）', mirror:'ckL'},
+  fkC: {label:'FK（正面・直接）', ball:[34,22],
+    r:[[34,100],[33,24],[36.7,24.3],[24.7,14.6],[28.7,16.2],[40,15.1],[43.4,14.1],[38.5,18.7],[33.9,30.5],[20,40],[48,40]],
+    b:[[36,1.2],[28.4,12.8],[31.7,12.8],[35,12.8],[38.3,12.8],[26.3,11.4],[40.7,11.6],[44.1,10.7],[36.3,15.9],[34.6,27.1],[34,40]]},
+  fkR: {label:'FK（右サイド・クロス）', ball:[58,17],
+    r:[[34,100],[59.5,19],[28.3,10.6],[32,12],[36.3,9.8],[40,12.2],[44.1,11.4],[33,20.2],[52.4,14.3],[20,40],[48,40]],
+    b:[[35,1.5],[49,12.7],[51.7,10.5],[26.7,7.4],[31,7.5],[34.5,6.8],[39.2,7.9],[42.9,8.1],[33,16.8],[40,15.8],[34,40]]},
+  fkL: {label:'FK（左サイド・クロス）', mirror:'fkR'},
+  thL: {label:'スローイン（左）', ball:[-0.4,28],
+    r:[[34,100],[-1.4,28.8],[5.7,23.8],[5.9,34.2],[12,27],[18.2,20.2],[26,18],[30,30],[40,25],[20,45],[45,45]],
+    b:[[34,2],[2.3,24.7],[7.1,30.8],[11,23],[15.8,17.8],[25,14],[32,26],[40,20],[30,10],[42,10],[34,45]]},
+  thR: {label:'スローイン（右）', mirror:'thL'},
+  pk:  {label:'PK', ball:[34,11],
+    r:[[34,100],[34,14],[20.3,17.2],[25.5,18.3],[42.5,18.3],[47.8,17],[30.7,22.2],[37.3,22.2],[32.2,40],[20,45],[48,40]],
+    b:[[34,0.5],[16.9,18.1],[22.4,20],[45.7,19.8],[51.1,18.3],[27.3,21.3],[40.7,21.3],[34,24],[26,30],[42,30],[35.8,40]]},
+};
+function setPieceLayout(key, defend){
+  let t=SETPIECES[key];
+  const mx = t.mirror ? (q=>[68-q[0], q[1]]) : (q=>q);
+  if (t.mirror) t={...SETPIECES[t.mirror], label:t.label};
+  const rot = defend ? (q=>[68-q[0], 105-q[1]]) : (q=>q);
+  const f = q => rot(mx(q));
+  return { label:(defend?'相手の':'')+t.label+(defend?'（守備）':'（攻撃）'),
+    ball:f(t.ball), r:(defend?t.b:t.r).map(f), b:(defend?t.r:t.b).map(f), court: defend?'bottom':'top' };
+}
+function applySetPiece(L){
+  const sc=curScene();
+  for (const team of ['r','b']){
+    const mine=sc.p.filter(p=>p.t===team).sort((a,b)=>a.n-b.n);
+    let nextN=Math.max(0, ...sc.p.filter(p=>p.t===team).map(p=>p.n))+1;
+    L[team].forEach((pos,j)=>{
+      let q=mine[j];
+      if (!q){ q={id:S.nextId++, t:team, n:nextN++}; sc.p.push(q); }
+      q.x=pos[0]; q.y=pos[1]; delete q.w;
+    });
+  }
+  let b=sc.p.find(p=>p.t==='ball');
+  if (!b){ b={id:S.nextId++, t:'ball', n:0}; sc.p.push(b); }
+  b.x=L.ball[0]; b.y=L.ball[1]; delete b.w;
+  sc.a=[];
+  S.court=L.court;
+}
+function setPieceMenu(){
+  let defend=false, key='ckL';
+  const body=document.createElement('div');
+  body.innerHTML=`<p class="note">よく使う並びを置いてから、コマを動かしたり矢印を描いたりして仕上げます。</p>
+    <div class="row" id="spSide"><button data-s="0" class="on">味方のセットプレー（攻撃）</button><button data-s="1">相手のセットプレー（守備）</button></div>
+    <div class="row" id="spKind">${Object.entries(SETPIECES).map(([k,v])=>`<button data-k="${k}"${k===key?' class="on"':''}>${v.label}</button>`).join('')}</div>
+    <div class="row" style="justify-content:flex-end"><button id="spHere">今の場面に並べる</button>
+    <button id="spNew" style="background:#2e7d43">新しい作戦でつくる</button></div>`;
+  showModal('⚑ セットプレー', body);
+  const mark=(sel,attr,v)=>body.querySelectorAll(sel+' button').forEach(b=>b.classList.toggle('on', b.dataset[attr]===v));
+  body.querySelectorAll('#spSide button').forEach(b=>b.onclick=()=>{ defend=b.dataset.s==='1'; mark('#spSide','s',b.dataset.s); });
+  body.querySelectorAll('#spKind button').forEach(b=>b.onclick=()=>{ key=b.dataset.k; mark('#spKind','k',key); });
+  $('#spHere').onclick=()=>{
+    pause(); snapToScene(); const L=setPieceLayout(key, defend);
+    applySetPiece(L); closeModal(); layout(); updateUI(); changed();
+    toast(`${L.label}の並びにしました（「元に戻す」で戻せます）`);
+  };
+  $('#spNew').onclick=async ()=>{
+    const L=setPieceLayout(key, defend);
+    if (!await ask(`今の作戦を閉じて、新しい作戦「${L.label}」をつくりますか？\n（保存していない変更は消えます）`, {ok:'つくる'})) return;
+    pause(); newStrategy(); S.name=L.label; applySetPiece(L);
+    layout(); updateUI(); changed(false); resetHistory();
+    toast(`「${L.label}」をつくりました。コマを動かして仕上げてください`);
+  };
+}
 function formationMenu(){
   const opts=FORMS.map(f=>`<option>${f}</option>`).join('');
   const body=document.createElement('div');
@@ -1379,7 +1463,8 @@ function helpMenu(){
   showModal('使い方', `<div class="help">
   <p><b>① 並べる</b>：「動かす」を選んで、コマやボールを指でつまんで動かします。コマを<b>2回続けてタップ</b>すると背番号と名前（ポジションでもOK）を入れられます。名前は駒の中に出ます。ボールに重なっている選手を動かすと、ボールもいっしょに動きます（ドリブル）。</p>
   <p><b>まとめて動かす</b>：「⬚ まとめて」を選び、何もないところを指でなぞって囲むと選べます。選んだコマのどれか1つをドラッグすると全部いっしょに動きます（ラインの上げ下げなど）。</p>
-  <p><b>② 矢印</b>：「パス」（黄色の点線）か「ラン」（白い線）を選び、コートの上を指でなぞります。ボールから描いたパス、選手から描いたランは、次の場面でその線の通りに動きます。</p>
+  <p><b>② 矢印</b>：「パス」（黄色の点線）か「ラン」（白い線）を選び、コートの上を指でなぞります。ボールから描いたパス、選手から描いたランは、次の場面でその線の通りに動きます。<br>「スクリーン」（オレンジの線と棒）は、選手が棒のところに立って相手の動きをふさぐことを表します。選手から描くと、次の場面でその位置まで動きます。</p>
+  <p><b>⚑ セットプレー</b>：CK・FK・スローイン・PKの並びを置けます。味方の攻撃と、相手のセットプレーの守備を選べます。置いたあと、コマを動かしたり矢印を描いたりして仕上げてください。</p>
   <p><b>③ 場面をつくる</b>：下の「＋次の場面」を押すと、今の配置をまねた次の場面ができます。そこでコマを動かします。</p>
   <p><b>④ 再生</b>：▶ で場面1から順に動きます。▶| で1場面だけ進み、◀ で1つ戻ります。0.5× / 1× / 2× で速さを変えられます。場面ごとの時間は、下の「⏱ 秒数」で変えられます。コマはドラッグした道すじの通りに動きます。</p>
   <p><b>◐ 薄く</b>：押すたびに「相手を薄く」「味方を薄く」「全員表示」が切り替わります。</p>
@@ -1398,6 +1483,7 @@ document.querySelectorAll('[data-court]').forEach(b=>b.onclick=()=>{ S.court=b.d
 document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>{ speed=+b.dataset.speed; updateUI(); });
 $('#addR').onclick=()=>addPiece('r'); $('#addB').onclick=()=>addPiece('b'); $('#addBall').onclick=()=>addPiece('ball');
 $('#formBtn').onclick=formationMenu;
+$('#setBtn').onclick=setPieceMenu;
 $('#trailBtn').onclick=()=>{ showTrails=!showTrails; updateUI(); };
 $('#fadeBtn').onclick=()=>{ fade = fade==='' ? 'b' : fade==='b' ? 'r' : ''; try{ localStorage.setItem('soccerBoard.fade', fade); }catch(_){} updateUI(); };
 $('#clearArrows').onclick=()=>{ snapToScene(); const sc=curScene(); if (!sc.a.length){ toast('この場面に矢印はありません'); return; }
