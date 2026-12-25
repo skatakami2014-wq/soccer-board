@@ -188,7 +188,7 @@ let S;                       // 今開いている作戦
 let playT = 0;               // 再生位置（0 = 場面1、1.5 = 場面2と3の途中）
 let playing = false, stopAt = null, lastTs = null;
 let speed = 1, tool = 'move', exporting = false, goalView = false;
-let lineMode = (()=>{ try{ return localStorage.getItem('soccerBoard.lines')||'clean'; }catch(_){ return 'clean'; } })();  // clean（すっきり）, all（全部）, none（線なし）
+let lineMode = (()=>{ try{ return localStorage.getItem('soccerBoard.lines')||'clean'; }catch(_){ return 'clean'; } })();  // clean（動いた跡）, all（跡と矢印）, none（線なし）
 let scrFrom = null;                        // スクリーン：先にタップした選手 {id, i}
 let recording = false, dirty = true;
 let view = {W:1,H:1,dpr:1,s:1,ox:0,oy:0,rot:false,R:COURTS.full};
@@ -559,15 +559,13 @@ function drawTexts(ds){
 }
 
 /* ========== 描く ========== */
-// 線の終わりの m メートルだけ／e まで進んだ残りだけ
-function lastPart(pts,m){ const T=cumLen(pts).pop(); return T<=m ? pts : restPart(pts, 1-m/T); }
 function restPart(pts,e){ const {pos,part}=alongPath(pts,e); return [pos, ...pts.slice(part.length-1)].filter((q,i,l)=>!i || i===l.length-1 || Math.hypot(q[0]-l[i-1][0],q[1]-l[i-1][1])>0.01); }
 // 動いている途中の矢印：コマが進んだ分だけ短くする
 const smoothArrow = a => a.pts.length<3 ? a : {k:a.k, pts:smoothPts(a.pts), ...(a.k==='screen' ? {ang:screenAng(a)} : {})};
 function drawArrows(ds, pr){
   if (ds.f===0 || lineMode==='all'){ for (const {a,al} of ds.arrows) drawArrow(smoothArrow(a), al, pr); return; }
   if (lineMode==='none') return;
-  // すっきり：動き出したら矢印はすぐ消す。スクリーンの棒は、選手が着くころに出す
+  // 動いた跡：動き出したら矢印はすぐ消す。スクリーンの棒は、選手が着くころに出す
   const B=S.scenes[ds.i+1], hide=Math.max(0, 1-ds.f*6), show=Math.max(0, Math.min(1, (ds.f-0.6)/0.3));
   for (const {a} of ds.arrows){
     if (hide>0) drawArrow(smoothArrow(a), hide, pr);
@@ -616,6 +614,25 @@ function hitPose(sx,sy){
   return screenPoses(curIdx()).find(({a,id})=>{ const p=curScene().p.find(q=>q.id===id), c=toScreen(p.x,p.y), g=screenAng(a);
     return Math.hypot(c[0]+Math.cos(g)*pr*1.28-sx, c[1]+Math.sin(g)*pr*1.28-sy)<Math.max(12,pr); });
 }
+/* ========== 振動 ========== */
+let buzzOn=(()=>{ try{ return localStorage.getItem('soccerBoard.buzz')!=='0'; }catch(_){ return true; } })();
+const canVibrate = typeof navigator.vibrate==='function';
+// iPhone には振動の命令がないので、スイッチを切り替えたときの「コツッ」を使う（iOS の版によっては鳴らない）
+const iosSwitch=(()=>{
+  if (canVibrate || !navigator.maxTouchPoints) return null;
+  const l=document.createElement('label'), i=document.createElement('input');
+  i.type='checkbox'; i.setAttribute('switch',''); i.tabIndex=-1; l.setAttribute('aria-hidden','true'); l.style.display='none';
+  l.appendChild(i); document.body.appendChild(l); return l;
+})();
+let buzzWait=false;
+function buzz(up){            // up：指を離したとき。iPhone は離したときにしか鳴らせない
+  if (!buzzOn) return;
+  try{
+    if (canVibrate){ if (!up) navigator.vibrate(18); }
+    else if (iosSwitch){ if (!up) buzzWait=true; else if (buzzWait){ buzzWait=false; iosSwitch.click(); } }
+  }catch(_){}
+}
+
 const hitPlayer = (sx,sy,ok=()=>true) => hitPiece(sx,sy,p=>p.t!=='ball' && ok(p));
 // from の選手のスクリーンの線。相手（opp）を選んだら、そのすぐ手前で止まって相手の方を向く
 function screenArrow(from, pts, opp){
@@ -642,7 +659,7 @@ function ring(p, col){
 function drawTrails(ds){
   if (lineMode==='none') return;
   const clean=lineMode==='clean';
-  if (clean && ds.f===0 && S.scenes[ds.i].a.length) return;   // 矢印がある場面では、前の動きの跡は出さない
+  const faint = clean && ds.f===0 && S.scenes[ds.i].a.length ? 0.5 : 1;   // 次の矢印がある場面では、前の動きの跡を薄くする
   // 1場面分だけ：止まっているときは「前の場面→今」、動いている途中は「動き始めた場面→今の位置」
   const from = ds.f>0 ? ds.i : ds.i-1;
   if (from<0) return;
@@ -651,13 +668,11 @@ function drawTrails(ds){
   const mt=new Map(S.scenes[from+1] ? S.scenes[from+1].p.map(p=>[p.id,p]) : []);
   for (const p of ds.pieces){
     const q=m.get(p.id), t=mt.get(p.id);
-    if (clean && p.t!=='ball') continue;                        // すっきりでは、選手の跡は出さない（ボールだけ）
     if (!q || !t || (Math.abs(q.x-p.x)<0.05 && Math.abs(q.y-p.y)<0.05)) continue;
     let pts=pathPts(q,t);
-    if (clean && cumLen(pts).pop()<3) continue;                 // 小さな動きは線にしない
+    if (clean && cumLen(pts).pop()<1) continue;                 // 小さな動きは線にしない
     if (ds.f>0) pts=alongPath(pts, ds.f).part;
-    if (clean && ds.f>0) pts=lastPart(pts, 4);                  // すぐ後ろの短い跡だけ
-    ctx.globalAlpha=(clean?0.65:0.9)*p.al*(fade && p.t===fade ? 0.3 : 1); ctx.strokeStyle=TRAIL[p.t];
+    ctx.globalAlpha=(clean?0.75*faint:0.9)*p.al*(fade && p.t===fade ? 0.3 : 1); ctx.strokeStyle=TRAIL[p.t];
     ctx.beginPath();
     pts.forEach((pt,i)=>{ const [x,y]=toScreen(pt[0],pt[1]); i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
     ctx.stroke();
@@ -704,6 +719,7 @@ function drawArrow(a, al, pr){
 function drawPiece(p, pr){
   const [x,y]=toScreen(p.x,p.y);
   if (p.nm) pr*=1.22;   // 名前入りのコマは少し大きく
+  if (drag && drag.id===p.id) pr*=1.18;   // つかんだコマは大きくする
   ctx.save(); ctx.globalAlpha=p.al;
   if (p.t==='ball'){
     const r=pr*0.68;
@@ -1030,6 +1046,7 @@ canvas.addEventListener('pointerdown', e=>{
   if (ptrs.size>2 || pinch) return;
   if (drag || drawing || box || zbox || markDrag || textDrag || pan) return;
   snapToScene();
+  buzzWait=false; if (hitPiece(sx,sy)) buzz();
   try { canvas.setPointerCapture(e.pointerId); } catch(_){}
   if (tool==='move'){
     const p=hitPiece(sx,sy);
@@ -1196,6 +1213,7 @@ function textDragEnd(e){
   return true;
 }
 function upAll(e){
+  if (e.type==='pointerup') buzz(true);
   ptrs.delete(e.pointerId);
   if (pinch){ if (ptrs.size<2) pinch=null; return; }
   if (pan && e.pointerId===pan.pid){ pan=null; return; }
@@ -1996,7 +2014,8 @@ function extraMenu(){
     body.appendChild(o);
   };
   opt('コマ', [[0.8,'小'],[1,'ふつう'],[1.25,'大']], psize, v=>{ psize=v; store('psize',v); });
-  opt('線', [['clean','すっきり'],['all','全部'],['none','なし']], lineMode, v=>{ lineMode=v; store('lines',v); });
+  opt('線', [['clean','動いた跡'],['all','跡と矢印'],['none','なし']], lineMode, v=>{ lineMode=v; store('lines',v); });
+  if (canVibrate || iosSwitch) opt('振動', [[true,'あり'],[false,'なし']], buzzOn, v=>{ buzzOn=v; store('buzz', v?'1':'0'); if (v){ buzz(); buzz(true); } });
   opt('薄く', [['','なし'],['b','相手'],['r','味方']], fade, v=>{ fade=v; store('fade',v); });
   showModal('もっと', body);
 }
